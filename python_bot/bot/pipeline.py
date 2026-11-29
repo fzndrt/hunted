@@ -91,7 +91,9 @@ async def audit_pair(
         execution = _skipped_execution_result("Dilewati karena ditolak pada Layer 2 Anti-Top.")
         return score_and_finalize(pair, security, anti_top, execution, cfg, structure=None)
 
-    rugcheck = await fetch_rugcheck_report(client, pair.mint)
+    rugcheck = await fetch_rugcheck_report(
+        client, pair.mint, pair=pair, solana_rpc_url=cfg.solana_rpc_url
+    )
     security = evaluate_security(
         pair,
         rugcheck,

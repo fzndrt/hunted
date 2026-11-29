@@ -150,7 +150,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
 
     return {
         "ok": True,
-        "engine_version": "5.6",
+        "engine_version": "5.7",
         "storage_mode": getattr(store, "mode", "sqlite"),
         "telegram_enabled": tg.enabled,
         "telegram_last_error": tg.last_error or None,

@@ -2296,3 +2296,274 @@ def test_v56_dual_track_veteran_swing_job_and_separate_alerts() -> None:
     tg_single = TelegramNotifier(cfg_single)
     assert tg_single.target_chat_for_audit(audit_t1) == "111"
     assert tg_single.target_chat_for_audit(audit_b1) == "111"
+
+
+def test_v57_meteora_dammv2_faucet_and_rugcheck_outage_fallback() -> None:
+    """
+    Replay v5.7 — Dua Perbaikan Infrastruktur Kritis (Kasus $FAUCET Fkr3YZRN...2nab):
+      1) Bug DexScreener /tokens/v1/solana/ yang menyembunyikan pool lulusan Meteora DAMM-v2:
+         menggabungkan raw pair v1 (meteoradbc Liq=None) + /latest/dex/tokens/ (3 pool Meteora aktif)
+         wajib memilih pool Meteora DAMM-v2 utama ($30.2K LP, pool_count=3) tanpa double-counting.
+      2) Outage global RugCheck API (HTTP 400):
+         build_fallback_security_report() (Jupiter Token v2 + Solana RPC Token-2022 + GoPlus)
+         wajib meloloskan $FAUCET yang bersih sekaligus tetap 100% FAIL-CLOSED pada token berbahaya
+         (MintAuth aktif, isSus, Token-2022 tanpa verifikasi RPC, Token-2022 transferFee, LP non-launchpad).
+      3) $fortnite2 (Paid Boost + micro-bot) & $offer (1-candle +87% spike / bleed) tetap WAJIB DITOLAK.
+    """
+    from bot.feeds import _merge_raw_pairs, _needs_latest_dex_fallback, pick_best_solana_pair
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+    from bot.security import TOKEN_2022_PROGRAM_ID, build_fallback_security_report
+
+    cfg = BotConfig()
+    now_ms = 1_795_914_300_000
+    faucet_mint = "Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+
+    # 1. Simulasi raw response /tokens/v1/solana/ (hanya 1 pair meteoradbc Liq=None) vs /latest/dex/tokens/ (Meteora DAMM-v2)
+    v1_raw = [
+        {
+            "chainId": "solana",
+            "dexId": "meteoradbc",
+            "pairAddress": "DwC1CJhoDeadCurvePair11111111111111111111111",
+            "baseToken": {"address": faucet_mint, "name": "Faucet", "symbol": "FAUCET"},
+            "quoteToken": {"address": SOL_MINT, "symbol": "SOL"},
+            "priceUsd": "0.00002934",
+            "marketCap": 29343,
+            "liquidity": {"usd": None},
+            "volume": {"m5": 0, "h1": 0, "h6": 21260, "h24": 21260},
+            "txns": {"m5": {"buys": 0, "sells": 0}, "h1": {"buys": 0, "sells": 0}},
+            "priceChange": {"m5": 0, "h1": 0, "h6": 1253, "h24": 1253},
+            "pairCreatedAt": now_ms - 35 * 60_000,
+            "info": {"socials": [{"type": "twitter", "url": "https://x.com/faucet"}], "websites": [{"url": "https://faucetsolana.fun"}]},
+        }
+    ]
+    best_v1 = pick_best_solana_pair(v1_raw, faucet_mint, feed_sources=("gecko_trending_5m",))
+    assert _needs_latest_dex_fallback(best_v1) is True
+
+    latest_raw = [
+        v1_raw[0],  # duplikat yang harus ter-deduplikasi bersih
+        {
+            "chainId": "solana",
+            "dexId": "meteora",
+            "pairAddress": "Ew9jjnxgZ77BMyeW48mhiA1qF76EZ6iM3V4sgBDRfbec",
+            "baseToken": {"address": faucet_mint, "name": "Faucet", "symbol": "FAUCET"},
+            "quoteToken": {"address": SOL_MINT, "symbol": "SOL"},
+            "priceUsd": "0.00009572",
+            "marketCap": 95720,
+            "liquidity": {"usd": 24500},
+            "volume": {"m5": 38582, "h1": 182000, "h6": 220000, "h24": 220000},
+            "txns": {
+                "m5": {"buys": 395, "sells": 245},
+                "h1": {"buys": 1850, "sells": 1220},
+                "h6": {"buys": 2100, "sells": 1400},
+                "h24": {"buys": 2100, "sells": 1400},
+            },
+            "priceChange": {"m5": 14.5, "h1": 165.0, "h6": 225.0, "h24": 225.0},
+            "pairCreatedAt": now_ms - 35 * 60_000,
+        },
+        {
+            "chainId": "solana",
+            "dexId": "meteora",
+            "pairAddress": "3mVtpVF5ySpkp4s1zPTPKHsNsPTbEfvrYfBCYfkrLFMK",
+            "baseToken": {"address": faucet_mint, "name": "Faucet", "symbol": "FAUCET"},
+            "quoteToken": {"address": SOL_MINT, "symbol": "SOL"},
+            "priceUsd": "0.00009572",
+            "marketCap": 95720,
+            "liquidity": {"usd": 2650},
+            "volume": {"m5": 2100, "h1": 18000, "h24": 22000},
+            "pairCreatedAt": now_ms - 25 * 60_000,
+        },
+        {
+            "chainId": "solana",
+            "dexId": "meteora",
+            "pairAddress": "2wsg9C5ht4NgFvdnVn4r6MbNzSEX2CvwmJLvNSHN9XE1",
+            "baseToken": {"address": faucet_mint, "name": "Faucet", "symbol": "FAUCET"},
+            "quoteToken": {"address": SOL_MINT, "symbol": "SOL"},
+            "priceUsd": "0.00009572",
+            "marketCap": 95720,
+            "liquidity": {"usd": 2724},
+            "volume": {"m5": 1800, "h1": 14000, "h24": 18000},
+            "pairCreatedAt": now_ms - 20 * 60_000,
+        },
+    ]
+    merged = _merge_raw_pairs(v1_raw, latest_raw)
+    assert len(merged) == 4  # duplikat pairAddress v1 tidak masuk dua kali
+    faucet_pair = pick_best_solana_pair(merged, faucet_mint, feed_sources=("gecko_trending_5m", "dex_meteora"))
+    assert faucet_pair is not None
+    assert faucet_pair.dex_id == "meteora"
+    assert faucet_pair.pair_address == "Ew9jjnxgZ77BMyeW48mhiA1qF76EZ6iM3V4sgBDRfbec"
+    assert faucet_pair.liquidity_usd == 24500.0
+    assert faucet_pair.pool_count == 3
+    assert faucet_pair.has_socials and faucet_pair.has_website
+
+    # 2. Simulasi RugCheck Outage Global (HTTP 400) -> Fallback Jupiter Token v2 pada $FAUCET wajib LOLOS L1 & ENTRY_READY!
+    jup_faucet = {
+        "id": faucet_mint,
+        "symbol": "FAUCET",
+        "dev": "Ts7DVJwiukpHrKT2GU9oZRWEKtmRmvqSvNW3M9MV5mZ",
+        "tokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "holderCount": 1540,
+        "organicScore": 69.6,
+        "launchpad": "met-dbc",
+        "graduatedPool": "Ew9jjnxgZ77BMyeW48mhiA1qF76EZ6iM3V4sgBDRfbec",
+        "liquidity": 24500.0,
+        "audit": {
+            "mintAuthorityDisabled": True,
+            "freezeAuthorityDisabled": True,
+            "topHoldersPercentage": 18.83,
+            "devMigrations": 1,
+            "devMints": 1,
+        },
+    }
+    fb_report = build_fallback_security_report(faucet_mint, faucet_pair, jup_faucet)
+    assert fb_report is not None
+    at_faucet = evaluate_anti_top(faucet_pair, cfg, now_ms=now_ms)
+    sec_faucet = evaluate_security(faucet_pair, fb_report, now_ms=now_ms)
+    assert at_faucet.passed, f"FAUCET L2A failed: {[c.detail for c in at_faucet.checks if not c.passed]}"
+    assert sec_faucet.passed, f"FAUCET L1 Fallback failed: {[c.detail for c in sec_faucet.checks if not c.passed]}"
+    assert any("Fallback" in c.actual for c in sec_faucet.checks if c.id == "rugcheck_integrity")
+
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(
+            GateCheck("jup_rt", "EXECUTION", "RT", True, "PASS", "-1.2%", "<=4.5%", "OK"),
+        ),
+        round_trip_loss_01_sol_pct=1.2,
+        depth_loss_1_sol_pct=4.5,
+        buy_impact_01_sol_pct=0.4,
+        sell_impact_01_sol_pct=0.8,
+    )
+    audit_faucet = score_and_finalize(faucet_pair, sec_faucet, at_faucet, exec_ok, cfg)
+    assert audit_faucet.verdict == "ENTRY_READY"
+    assert audit_faucet.signal_track == "EARLY_MICROCAP"
+
+    # 3. Verifikasi FAIL-CLOSED Fallback pada skenario berbahaya:
+    # (a) Mint Authority masih aktif -> VETO
+    jup_mint_active = {**jup_faucet, "audit": {**jup_faucet["audit"], "mintAuthorityDisabled": False}}
+    sec_mint_bad = evaluate_security(faucet_pair, build_fallback_security_report(faucet_mint, faucet_pair, jup_mint_active), now_ms=now_ms)
+    assert not sec_mint_bad.passed
+    assert any(c.id == "authorities_revoked" and not c.passed for c in sec_mint_bad.checks)
+
+    # (b) Jupiter isSus=True -> VETO
+    jup_sus = {**jup_faucet, "audit": {**jup_faucet["audit"], "isSus": True}}
+    sec_sus = evaluate_security(faucet_pair, build_fallback_security_report(faucet_mint, faucet_pair, jup_sus), now_ms=now_ms)
+    assert not sec_sus.passed
+    assert any(c.id == "rugcheck_integrity" and not c.passed for c in sec_sus.checks)
+
+    # (c) Token-2022 TANPA verifikasi RPC/GoPlus -> WAJIB FAIL-CLOSED VETO!
+    jup_t22 = {**jup_faucet, "tokenProgram": TOKEN_2022_PROGRAM_ID}
+    sec_t22_unverified = evaluate_security(faucet_pair, build_fallback_security_report(faucet_mint, faucet_pair, jup_t22), now_ms=now_ms)
+    assert not sec_t22_unverified.passed
+    assert any(c.id == "token2022_extensions" and not c.passed for c in sec_t22_unverified.checks)
+
+    # (d) Token-2022 DENGAN verifikasi RPC bersih (hanya metadataPointer + tokenMetadata) -> LOLOS token2022_extensions!
+    rpc_clean_t22 = {
+        "result": {
+            "value": {
+                "data": {
+                    "parsed": {
+                        "info": {
+                            "mintAuthority": None,
+                            "freezeAuthority": None,
+                            "extensions": [
+                                {"extension": "metadataPointer", "state": {}},
+                                {"extension": "tokenMetadata", "state": {}},
+                            ],
+                        }
+                    }
+                }
+            }
+        }
+    }
+    sec_t22_clean = evaluate_security(
+        faucet_pair,
+        build_fallback_security_report(faucet_mint, faucet_pair, jup_t22, rpc_account_info=rpc_clean_t22),
+        now_ms=now_ms,
+    )
+    assert sec_t22_clean.passed
+
+    # (e) Token-2022 DENGAN transferFee di RPC -> WAJIB VETO!
+    rpc_fee_t22 = {
+        "result": {
+            "value": {
+                "data": {
+                    "parsed": {
+                        "info": {
+                            "mintAuthority": None,
+                            "freezeAuthority": None,
+                            "extensions": [{"extension": "transferFeeConfig", "state": {"fee": 500}}],
+                        }
+                    }
+                }
+            }
+        }
+    }
+    sec_t22_fee = evaluate_security(
+        faucet_pair,
+        build_fallback_security_report(faucet_mint, faucet_pair, jup_t22, rpc_account_info=rpc_fee_t22),
+        now_ms=now_ms,
+    )
+    assert not sec_t22_fee.passed
+    assert any(c.id == "token2022_extensions" and not c.passed for c in sec_t22_fee.checks)
+
+    # (f) Pool manual non-launchpad (launchpad=None, graduatedPool=None) -> WAJIB VETO lp_lock!
+    jup_manual_pool = {**jup_faucet, "launchpad": None, "graduatedPool": None}
+    sec_manual = evaluate_security(
+        faucet_pair,
+        build_fallback_security_report(faucet_mint, faucet_pair, jup_manual_pool),
+        now_ms=now_ms,
+    )
+    assert not sec_manual.passed
+    assert any(c.id == "lp_lock" and not c.passed for c in sec_manual.checks)
+
+    # 4. Pastikan $fortnite2 (Paid Boost + micro-bot) & $offer (bleed/micro-bot) tetap WAJIB DITOLAK di v5.7!
+    fortnite2_pair = _make_pair(
+        mint="9WX6FsC8DGCvGBn4GYwZuGR4cAGCZqYtpKopRBVxpump",
+        symbol="fortnite2",
+        market_cap=66_476.0,
+        liquidity_usd=17_517.0,
+        vol_m5=3_179.0,
+        vol_h1=151_071.0,
+        vol_h6=376_366.0,
+        vol_h24=376_366.0,
+        buys_m5=105,
+        sells_m5=32,
+        buys_h1=2147,
+        sells_h1=1302,
+        price_change_m5=1.9,
+        price_change_h1=-39.9,
+        price_change_h6=138.0,
+        price_change_h24=138.0,
+        pool_count=1,
+        is_boosted=True,
+        pair_created_at_ms=now_ms - 182 * 60_000,
+    )
+    at_fn2 = evaluate_anti_top(fortnite2_pair, cfg, now_ms=now_ms)
+    assert not at_fn2.passed and not at_fn2.wait_dip_only
+    assert any(c.id == "paid_boost_guard" and not c.passed for c in at_fn2.checks)
+
+    offer_spike_pair = _make_pair(
+        mint="B4RqTTJu9beiXiZHVPmHQhQ24Vk5bdsG6q8pVgUvpump",
+        symbol="offer",
+        market_cap=91_889.0,
+        liquidity_usd=20_050.0,
+        vol_m5=53_773.0,
+        vol_h1=58_000.0,
+        vol_h6=70_000.0,
+        vol_h24=70_000.0,
+        buys_m5=210,
+        sells_m5=110,
+        buys_h1=320,
+        sells_h1=200,
+        price_change_m5=66.0,
+        price_change_h1=65.0,
+        price_change_h6=140.0,
+        price_change_h24=140.0,
+        pool_count=1,
+        pair_created_at_ms=now_ms - 160 * 60_000,
+    )
+    at_offer = evaluate_anti_top(offer_spike_pair, cfg, now_ms=now_ms)
+    assert not at_offer.passed
+    assert any(c.id == "parabolic_cap" and not c.passed for c in at_offer.checks)
+
