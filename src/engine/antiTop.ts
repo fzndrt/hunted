@@ -101,6 +101,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     createdAtMs > 0 ? Math.max(1, (Date.now() - createdAtMs) / 60_000) : 60;
   const isDailyCoin = ageMinutes >= 20 * 60;
 
+  const poolCount = Math.max(1, Math.round(asNum(pair.poolCount, 1)));
   const isBoosted = asNum(pair.boosts?.active) > 0;
   const isViralVelocity =
     !isBoosted &&
@@ -108,7 +109,9 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ((volM5 >= 20_000 && volH1 >= 165_000 && turnoverH1Ratio >= 0.85) ||
       (volM5 >= 32_000 && volH1 >= 220_000 && turnoverH1Ratio >= 0.55));
   const isMegaViralFlow =
-    isViralVelocity && volM5 >= 45_000 && volH1 >= 350_000 && avgTicketM5Usd >= 65.0;
+    isViralVelocity &&
+    ((volM5 >= 45_000 && volH1 >= 350_000 && avgTicketM5Usd >= 65.0 && poolCount >= 3) ||
+      (volM5 >= 55_000 && volH1 >= 500_000 && avgTicketM5Usd >= 40.0 && poolCount >= 2));
   const isEarlyCorridorAFastTrack =
     ageMinutes >= 6 &&
     ageMinutes < 10 &&
@@ -359,7 +362,15 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !isPullbackContractionOk &&
     !veteranVolOk;
   const isSidewaysChurnH1 = !isDailyCoin && turnoverH1Ratio >= 1.8 && pH1 < 8.0;
-  const isExtremeWashChurn = !isDailyCoin && turnoverH1Ratio >= 8.0 && (pH1 < 60.0 || pM5 < 1.0);
+  const isExtremeWashChurn =
+    !isDailyCoin &&
+    turnoverH1Ratio >= 8.0 &&
+    (pH1 < 60.0 || (pM5 < 1.0 && !(isMegaViralFlow && pH1 >= 120.0 && pM5 >= 0.0)));
+  const singlePoolHighMcFragile =
+    !isDailyCoin &&
+    spotMc >= 165_000 &&
+    poolCount <= 1 &&
+    !(volM5 >= 35_000 && avgTicketM5Usd >= 60.0);
   const whaleAbsorption =
     !isVeteranSwing &&
     pM5 >= 3.0 &&
@@ -431,6 +442,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !isVolDying &&
     !isSidewaysChurnH1 &&
     !isExtremeWashChurn &&
+    !singlePoolHighMcFragile &&
     !paidBoostTrap &&
     hasMinActivity &&
     tx24hOk;
@@ -449,6 +461,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
       ? 'Jebakan Paid Boost Exit-Liquidity: token membayar boost DexScreener tanpa demand organik masif — rawan dump bebas.'
       : isExtremeWashChurn
       ? `Extreme Wash-Bot Churn: turnover 1h ${turnoverH1Ratio.toFixed(1)}x MC tapi harga flat (1h ${pH1.toFixed(1)}%, 5m ${pM5.toFixed(1)}%).`
+      : singlePoolHighMcFragile
+      ? `Single-Pool High-MC PvP: MC $${Math.round(spotMc).toLocaleString()} >= $165K hanya bertumpu 1 pool tanpa arus whale besar ($${avgTicketM5Usd.toFixed(0)}/tx) — rawan mati 20 menit.`
       : isMicroBotnetH1
       ? `Botnet spam H1 terdeteksi (${totalTxH1} tx dengan tiket rata-rata receh $${avgTicketH1Usd.toFixed(1)}).`
       : isWhaleSiphonM5
@@ -476,6 +490,11 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
 
   if (paidBoostTrap) vetoReasons.push('Jebakan Paid Boost DexScreener (rawan exit liquidity dump)');
   if (isExtremeWashChurn) vetoReasons.push(`Extreme Wash-Bot Churn (Turn1h ${turnoverH1Ratio.toFixed(1)}x tapi harga flat)`);
+  if (singlePoolHighMcFragile) {
+    vetoReasons.push(
+      `Single-Pool High-MC PvP (MC $${Math.round(spotMc).toLocaleString()} 1 pool, $${avgTicketM5Usd.toFixed(0)}/tx)`
+    );
+  }
   if (isMicroBotnetH1) vetoReasons.push(`Botnet micro-ticket H1 ($${avgTicketH1Usd.toFixed(1)}/tx)`);
   if (isWhaleSiphonM5) vetoReasons.push('Whale Siphon: klik beli tinggi tapi harga minus');
   if (isH6SellBleed) vetoReasons.push(`Distribusi 6h (${buyRatio6hPctEarly.toFixed(0)}% buy < ${h6MinBuy}%) — konsolidasi turun`);

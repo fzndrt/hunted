@@ -23,6 +23,7 @@ export interface DexPairLike {
     h6?: { buys?: number; sells?: number };
     h24?: { buys?: number; sells?: number };
   };
+  poolCount?: number;
   boosts?: { active?: number };
   info?: {
     imageUrl?: string;

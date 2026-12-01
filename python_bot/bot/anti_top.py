@@ -92,14 +92,23 @@ def evaluate_anti_top(
             or (pair.vol_m5 >= 32_000.0 and pair.vol_h1 >= 220_000.0 and turnover_h1_ratio >= 0.55)
         )
     )
-    # Mega-Viral Institutional Tier (v5.5 — khusus raksasa nyata seperti $Zero / 4CHAN):
-    # Hanya arus modal besar nyata ($45K+/5m, $350K+/1h, >= $65/tx, multi-pool >=3) yang diizinkan menembus batas > +420% 1h/24h!
-    is_mega_viral_flow = (
-        is_viral_velocity
-        and pair.vol_m5 >= 45_000.0
-        and pair.vol_h1 >= 350_000.0
-        and avg_ticket_5m >= 65.0
-        and pair.pool_count >= 3
+    # Mega-Viral Multi-Pool Tier (v5.8 — raksasa organik nyata seperti $Zero / 4CHAN / $INFINITE):
+    # - Tier A (Whale Heavy): Vol5m >= $45K, Vol1h >= $350K, >= $65/tx, multi-pool >= 3
+    # - Tier B (Mass Retail-Viral Multi-Pool): Vol5m >= $55K, Vol1h >= $500K, >= $40/tx, multi-pool >= 2
+    # Tetap 100% memblokir 1-pool PvP pump & wash-bot mikro (< $40/tx) serta Paid Boost!
+    is_mega_viral_flow = is_viral_velocity and (
+        (
+            pair.vol_m5 >= 45_000.0
+            and pair.vol_h1 >= 350_000.0
+            and avg_ticket_5m >= 65.0
+            and pair.pool_count >= 3
+        )
+        or (
+            pair.vol_m5 >= 55_000.0
+            and pair.vol_h1 >= 500_000.0
+            and avg_ticket_5m >= 40.0
+            and pair.pool_count >= 2
+        )
     )
     # Ultra-Early Organic Fast-Track (v5.5): tangkap Koridor A ($25K–$88K) sejak menit 6–9 sebelum meledak ke $150K–$300K!
     # Tetap diverifikasi ketat di Layer 1 (>=400H Koridor A / >=500H Koridor B+, 0 risks, 0% dev, RC <= 5) & Layer 2B OHLCV 1m->2m.
@@ -336,9 +345,11 @@ def evaluate_anti_top(
     m5_falling = p_m5 < m5_floor
     h1_falling = p_h1 < h1_floor
     m5_too_hot = p_m5 > effective_max_m5
-    # Kunci v5.5: koin viral biasa HANYA boleh melampaui batas fresh hingga +420% 1h (mencegah kejar ATH +500%–+850%
-    # yang sebenarnya sudah +2000% dari lahir Pump.fun!). Di atas +420% 1h HANYA diizinkan untuk Mega-Viral ($Zero) atau Revival Koridor A (Zhaki).
-    viral_h1_cap_ok = is_mega_viral_flow or (is_viral_velocity and p_h1 <= 420.0)
+    # Kunci v5.5/v5.8: koin viral biasa (Jalur 1 saja, nol overlap dgn Jalur 2 Veteran Swing) HANYA boleh melampaui batas fresh hingga +420% 1h.
+    # Di atas +420% 1h HANYA diizinkan untuk Mega-Viral Multi-Pool ($Zero / $INFINITE) atau Revival Koridor A (Zhaki).
+    viral_h1_cap_ok = (not is_veteran_swing) and (
+        is_mega_viral_flow or (is_viral_velocity and p_h1 <= 420.0)
+    )
     h1_too_hot = (p_h1 > effective_max_h1) and (not viral_h1_cap_ok) and (not is_corridor_a_revival)
     parabolic_ok = (not m5_falling) and (not h1_falling) and (not m5_too_hot) and (not h1_too_hot)
 
@@ -461,11 +472,15 @@ def evaluate_anti_top(
     min_ticket_1h_req = 28.0 if is_veteran_swing else (20.0 if is_daily_coin else 24.0)
     wash_bot_5m = tx_5m >= 12 and avg_ticket_5m < min_ticket_5m_req
     sideways_churn = (not is_daily_coin) and turnover_h1_ratio >= 1.8 and p_h1 < 8.0
-    # v5 Extreme Wash-Churn (kasus SuperFIONA: Turn1h 38.8x tapi harga flat +23% / 5m -0.05%)
+    # v5/v5.8 Extreme Wash-Churn (kasus SuperFIONA: Turn1h 38.8x tapi harga flat +23% / 5m -0.05%).
+    # Kecualikan konsolidasi hijau sehat pada Mega-Viral Multi-Pool yang benar-benar sudah reli >= +120% 1h & 5m >= 0%.
     extreme_wash_churn = (
         (not is_daily_coin)
         and turnover_h1_ratio >= 8.0
-        and (p_h1 < 60.0 or p_m5 < 1.0)
+        and (
+            p_h1 < 60.0
+            or (p_m5 < 1.0 and not (is_mega_viral_flow and p_h1 >= 120.0 and p_m5 >= 0.0))
+        )
     )
     # v5.5 High-MC Single-Pool Fragility Guard: koin intraday >= $165K yang masih 1 pool tunggal tanpa arus whale besar
     # ($35K+/5m & >=$60/tx) sangat rentan dump -80% dalam 20 menit setelah sniper awal keluar.

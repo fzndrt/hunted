@@ -107,12 +107,19 @@ BONDING_CURVE_DEX_IDS: frozenset[str] = frozenset(
 
 
 def _needs_latest_dex_fallback(pair: Optional[PairSnapshot]) -> bool:
-    """Deteksi pair bonding-curve / LP kosong dari endpoint v1 (seperti lulusan Meteora DBC -> DAMM-v2)."""
+    """
+    Deteksi pair bermasalah atau terpotong (truncated) dari endpoint /tokens/v1/solana/:
+      1) Pair kosong / LP < $5K / masih bonding-curve (mis. lulusan Meteora DBC -> DAMM-v2 seperti $FAUCET).
+      2) v5.8 Multi-Pool Truncation: endpoint v1 hanya mengembalikan 1 pair pada koin aktif
+         (Vol1h >= $150K, atau MC >= $120K & Vol1h >= $45K) padahal punya pool tambahan Meteora/Raydium (seperti $INFINITE).
+    """
     if pair is None:
         return True
-    return (
-        pair.liquidity_usd < 5_000.0
-        or pair.dex_id.strip().lower() in BONDING_CURVE_DEX_IDS
+    if pair.liquidity_usd < 5_000.0 or pair.dex_id.strip().lower() in BONDING_CURVE_DEX_IDS:
+        return True
+    return pair.pool_count <= 1 and (
+        pair.vol_h1 >= 150_000.0
+        or (pair.market_cap >= 120_000.0 and pair.vol_h1 >= 45_000.0)
     )
 
 
@@ -225,8 +232,8 @@ async def fetch_pair_for_mint(
     v1_pairs = v1_data if isinstance(v1_data, list) else []
     best = pick_best_solana_pair(v1_pairs, mint, feed_sources=feed_sources)
 
-    # v5.7 Fix: Endpoint /tokens/v1/solana/ sering gagal mengindeks pool lulusan Meteora DAMM-v2
-    # (hanya mengembalikan bonding curve meteoradbc dengan Liq=$0). Fallback otomatis ke /latest/dex/tokens/!
+    # v5.7/v5.8 Fix: Endpoint /tokens/v1/solana/ sering gagal mengindeks pool lulusan Meteora DAMM-v2
+    # atau memotong daftar pool tambahan (hanya mengembalikan 1 pair). Fallback otomatis ke /latest/dex/tokens/!
     if _needs_latest_dex_fallback(best):
         latest_data = await _get_json(
             client, f"https://api.dexscreener.com/latest/dex/tokens/{mint}"
@@ -252,66 +259,93 @@ async def fetch_pairs_batch(
     sources_map: dict[str, set[str]],
 ) -> dict[str, PairSnapshot]:
     results: dict[str, PairSnapshot] = {}
-    clean_mints = [m for m in mints if is_valid_solana_mint(m) and m != SOL_MINT]
+    clean_mints = list(
+        dict.fromkeys(m for m in mints if is_valid_solana_mint(m) and m != SOL_MINT)
+    )
+    if not clean_mints:
+        return results
 
-    for i in range(0, len(clean_mints), 25):
-        chunk = clean_mints[i : i + 25]
-        joined = ",".join(chunk)
-        data = await _get_json(
-            client, f"https://api.dexscreener.com/tokens/v1/solana/{joined}"
+    # v5.8 Fast Parallel Batch: tarik semua chunk /tokens/v1/solana/ secara paralel (maks 4 chunk x 25 mint)
+    v1_chunks = [clean_mints[i : i + 25] for i in range(0, len(clean_mints), 25)]
+    v1_responses = await asyncio.gather(
+        *(
+            _get_json(
+                client,
+                f"https://api.dexscreener.com/tokens/v1/solana/{','.join(chunk)}",
+            )
+            for chunk in v1_chunks
         )
-        grouped: dict[str, list[dict[str, Any]]] = {}
+    )
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for data in v1_responses:
         if isinstance(data, list):
             for raw in data:
                 addr = str((raw.get("baseToken") or {}).get("address") or "").strip()
                 if addr:
                     grouped.setdefault(addr, []).append(raw)
 
-        needs_latest: list[str] = []
-        for m in chunk:
-            best = pick_best_solana_pair(
-                grouped.get(m, []),
-                m,
-                feed_sources=tuple(sorted(sources_map.get(m, set()))),
+    needs_latest_meta: list[tuple[int, float, str]] = []
+    for m in clean_mints:
+        best = pick_best_solana_pair(
+            grouped.get(m, []),
+            m,
+            feed_sources=tuple(sorted(sources_map.get(m, set()))),
+        )
+        if best:
+            results[m] = best
+        if _needs_latest_dex_fallback(best):
+            # Prioritaskan missing/low-LP/bonding-curve (tier 2) lalu multi-pool truncation aktif (tier 1)
+            is_missing_or_curve = (
+                best is None
+                or best.liquidity_usd < 5_000.0
+                or best.dex_id.strip().lower() in BONDING_CURVE_DEX_IDS
             )
-            if best:
-                results[m] = best
-            if _needs_latest_dex_fallback(best):
-                needs_latest.append(m)
+            priority_tier = 2 if is_missing_or_curve else 1
+            vol_h1 = best.vol_h1 if best is not None else 0.0
+            needs_latest_meta.append((priority_tier, vol_h1, m))
 
-        # v5.7 Batch Fallback: 1 panggilan /latest/dex/tokens/ untuk memperbaiki semua mint
-        # lulusan Meteora DBC / DAMM-v2 yang disembunyikan oleh endpoint /tokens/v1/solana/!
-        if needs_latest:
-            latest_joined = ",".join(needs_latest[:25])
-            latest_payload = await _get_json(
-                client,
-                f"https://api.dexscreener.com/latest/dex/tokens/{latest_joined}",
+    # v5.8 Fast Parallel Enrichment: 1–2 panggilan paralel /latest/dex/tokens/ (maks 50 mint prioritas)
+    # untuk memperbaiki pool lulusan Meteora DAMM-v2 & multi-pool yang terpotong oleh endpoint v1!
+    if needs_latest_meta:
+        needs_latest_meta.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        needs_latest = [item[2] for item in needs_latest_meta[:50]]
+        latest_chunks = [
+            needs_latest[i : i + 25] for i in range(0, len(needs_latest), 25)
+        ]
+        latest_responses = await asyncio.gather(
+            *(
+                _get_json(
+                    client,
+                    f"https://api.dexscreener.com/latest/dex/tokens/{','.join(chunk)}",
+                )
+                for chunk in latest_chunks
             )
+        )
+        target_set = set(needs_latest)
+        extra_grouped: dict[str, list[dict[str, Any]]] = {}
+        for latest_payload in latest_responses:
             latest_pairs = (
                 (latest_payload.get("pairs") or [])
                 if isinstance(latest_payload, dict)
                 else []
             )
-            if latest_pairs:
-                extra_grouped: dict[str, list[dict[str, Any]]] = {}
-                target_set = set(needs_latest)
-                for raw in latest_pairs:
-                    addr = str(
-                        (raw.get("baseToken") or {}).get("address") or ""
-                    ).strip()
-                    if addr in target_set:
-                        extra_grouped.setdefault(addr, []).append(raw)
-                for m in needs_latest:
-                    if m not in extra_grouped:
-                        continue
-                    merged = _merge_raw_pairs(grouped.get(m, []), extra_grouped[m])
-                    enriched = pick_best_solana_pair(
-                        merged,
-                        m,
-                        feed_sources=tuple(sorted(sources_map.get(m, set()))),
-                    )
-                    if enriched:
-                        results[m] = enriched
+            for raw in latest_pairs:
+                addr = str((raw.get("baseToken") or {}).get("address") or "").strip()
+                if addr in target_set:
+                    extra_grouped.setdefault(addr, []).append(raw)
+
+        for m in needs_latest:
+            if m not in extra_grouped:
+                continue
+            merged = _merge_raw_pairs(grouped.get(m, []), extra_grouped[m])
+            enriched = pick_best_solana_pair(
+                merged,
+                m,
+                feed_sources=tuple(sorted(sources_map.get(m, set()))),
+            )
+            if enriched:
+                results[m] = enriched
     return results
 
 

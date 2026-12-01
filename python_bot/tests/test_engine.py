@@ -2567,3 +2567,173 @@ def test_v57_meteora_dammv2_faucet_and_rugcheck_outage_fallback() -> None:
     assert not at_offer.passed
     assert any(c.id == "parabolic_cap" and not c.passed for c in at_offer.checks)
 
+
+def test_v58_infinite_multipool_enrichment_and_mega_viral_reclaim() -> None:
+    """
+    Replay v5.8 — Multi-Pool Truncation Enrichment & Mega-Viral Tier B Reclaim ($INFINITE):
+      1) DexScreener /tokens/v1/solana/ memotong 29 pair tambahan $INFINITE dan hanya mengembalikan 1 pair PumpSwap
+         ($195K MC, Vol1h $1.77M, Vol5m $94K, $46/tx). _needs_latest_dex_fallback() wajib True!
+      2) Setelah digabung dengan /latest/dex/tokens/ (2 pool Meteora DLMM $12K + $11.7K), pool_count menjadi 3
+         tanpa duplikasi -> LOLOS L2A (Mega-Viral Tier B + bebas single_pool_high_mc_fragile), LOLOS L1, dan ENTRY_READY!
+      3) Konsolidasi hijau tipis (5m +0.5%) saat Turn1h 9.1x pada Mega-Viral tetap aman (tidak kena false-veto wash-churn).
+      4) Pump 1-pool PvP ($195K, 1 pool, $46/tx), wash-bot $GROKTIMUS ($6.9/tx), dan Veteran Swing overextended (+45% 1h)
+         tetap 100% DITOLAK (nol overlap Track 1 vs Track 2).
+    """
+    from bot.feeds import _merge_raw_pairs, _needs_latest_dex_fallback, pick_best_solana_pair
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+
+    cfg = BotConfig()
+    now_ms = 1_795_960_000_000
+    inf_mint = "daKZvBEvEvtnX5nhHjoNiuSTWQu5EFWBEJDPkZnm7or"
+
+    # 1. Simulasi /tokens/v1/solana/ hanya mengembalikan 1 pair PumpSwap (pool tambahan terpotong)
+    v1_raw = [
+        {
+            "chainId": "solana",
+            "dexId": "pumpswap",
+            "pairAddress": "InfPumpSwapMainPool1111111111111111111111111",
+            "baseToken": {"address": inf_mint, "name": "FORTNITE INFINITE", "symbol": "INFINITE"},
+            "quoteToken": {"address": SOL_MINT, "symbol": "SOL"},
+            "priceUsd": "0.000195",
+            "marketCap": 195_000,
+            "liquidity": {"usd": 48_000},
+            "volume": {"m5": 94_000, "h1": 1_770_000, "h6": 1_770_000, "h24": 1_770_000},
+            "txns": {
+                "m5": {"buys": 1160, "sells": 880},   # 2040 tx -> $46.08/tx, 56.9% buy
+                "h1": {"buys": 14200, "sells": 11800},  # 54.6% buy
+                "h6": {"buys": 14200, "sells": 11800},
+                "h24": {"buys": 14200, "sells": 11800},
+            },
+            "priceChange": {"m5": 4.2, "h1": 580.0, "h6": 580.0, "h24": 580.0},
+            "pairCreatedAt": now_ms - 28 * 60_000,
+            "info": {"socials": [{"type": "twitter", "url": "https://x.com/infinite"}]},
+        }
+    ]
+    best_v1 = pick_best_solana_pair(v1_raw, inf_mint, feed_sources=("gecko_trending_5m", "dex_pumpswap"))
+    assert best_v1 is not None and best_v1.pool_count == 1
+    assert _needs_latest_dex_fallback(best_v1) is True
+
+    # Sebelum enrichment (pool_count=1), 1-pool PvP $195K dengan $46/tx WAJIB tetap ditolak!
+    at_single_pool = evaluate_anti_top(best_v1, cfg, now_ms=now_ms)
+    assert not at_single_pool.passed
+    assert any(c.id == "orderflow_quality" and not c.passed for c in at_single_pool.checks)
+
+    # 2. Gabung dengan /latest/dex/tokens/ (mengandung duplikat v1 + 2 pool Meteora DLMM aktif)
+    latest_raw = [
+        v1_raw[0],
+        {
+            "chainId": "solana",
+            "dexId": "meteora",
+            "pairAddress": "InfMeteoraDlmmPoolA2222222222222222222222222",
+            "baseToken": {"address": inf_mint, "name": "FORTNITE INFINITE", "symbol": "INFINITE"},
+            "quoteToken": {"address": SOL_MINT, "symbol": "SOL"},
+            "priceUsd": "0.000195",
+            "marketCap": 195_000,
+            "liquidity": {"usd": 12_000},
+            "volume": {"m5": 11_000, "h1": 160_000, "h24": 160_000},
+            "pairCreatedAt": now_ms - 20 * 60_000,
+        },
+        {
+            "chainId": "solana",
+            "dexId": "meteora",
+            "pairAddress": "InfMeteoraDlmmPoolB3333333333333333333333333",
+            "baseToken": {"address": inf_mint, "name": "FORTNITE INFINITE", "symbol": "INFINITE"},
+            "quoteToken": {"address": SOL_MINT, "symbol": "SOL"},
+            "priceUsd": "0.000195",
+            "marketCap": 195_000,
+            "liquidity": {"usd": 11_700},
+            "volume": {"m5": 9_500, "h1": 140_000, "h24": 140_000},
+            "pairCreatedAt": now_ms - 18 * 60_000,
+        },
+    ]
+    merged = _merge_raw_pairs(v1_raw, latest_raw)
+    assert len(merged) == 3
+    inf_pair = pick_best_solana_pair(merged, inf_mint, feed_sources=("gecko_trending_5m", "dex_pumpswap"))
+    assert inf_pair is not None
+    assert inf_pair.pool_count == 3
+    assert _needs_latest_dex_fallback(inf_pair) is False
+
+    at_inf = evaluate_anti_top(inf_pair, cfg, now_ms=now_ms)
+    assert at_inf.passed, f"INFINITE L2A failed: {[c.detail for c in at_inf.checks if not c.passed]}"
+    assert at_inf.signal_track == "EARLY_MICROCAP"
+
+    rug_inf = _clean_rugcheck()
+    rug_inf["score_normalised"] = 1
+    rug_inf["totalHolders"] = 8752
+    rug_inf["markets"] = [{"marketType": "pumpswap", "lp": {"lpLockedPct": 99.8, "lpLockedUSD": 48000}}]
+    rug_inf["topHolders"] = [
+        {"owner": "InfHolder1111111111111111111111111111111111", "pct": 2.65},
+        {"owner": "InfHolder2222222222222222222222222222222222", "pct": 2.10},
+        {"owner": "InfHolder3333333333333333333333333333333333", "pct": 1.65},
+        {"owner": "InfHolder4444444444444444444444444444444444", "pct": 1.30},
+        {"owner": "InfHolder5555555555555555555555555555555555", "pct": 1.05},
+        {"owner": "InfHolder6666666666666666666666666666666666", "pct": 0.85},
+    ]
+    sec_inf = evaluate_security(inf_pair, rug_inf, now_ms=now_ms)
+    assert sec_inf.passed, f"INFINITE L1 failed: {[c.detail for c in sec_inf.checks if not c.passed]}"
+
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(GateCheck("jup_rt", "EXECUTION", "RT", True, "PASS", "-1.1%", "<=4.5%", "OK"),),
+        round_trip_loss_01_sol_pct=1.1,
+        depth_loss_1_sol_pct=3.8,
+        buy_impact_01_sol_pct=0.4,
+        sell_impact_01_sol_pct=0.7,
+    )
+    audit_inf = score_and_finalize(inf_pair, sec_inf, at_inf, exec_ok, cfg)
+    assert audit_inf.verdict == "ENTRY_READY"
+    assert audit_inf.signal_track == "EARLY_MICROCAP"
+
+    # 3. Konsolidasi hijau ringan (+0.5% 5m) pada Mega-Viral Multi-Pool Turn1h=9.1x tetap lolos (tidak false-veto wash-churn)
+    from dataclasses import replace
+
+    inf_mild_green = replace(inf_pair, price_change_m5=0.5)
+    at_mild = evaluate_anti_top(inf_mild_green, cfg, now_ms=now_ms)
+    assert at_mild.passed, f"INFINITE mild green reclaim failed: {[c.detail for c in at_mild.checks if not c.passed]}"
+
+    # 4. Wash-bot $GROKTIMUS ($6.9/tx meski multi-pool) tetap 100% VETO!
+    grok_pair = replace(
+        inf_pair,
+        mint="569Mcff7sfW4C1JryZN67YUYjNfE6zMhX1Sx4co8pump",
+        symbol="GROKTIMUS",
+        vol_m5=69_000.0,
+        buys_m5=5500,
+        sells_m5=4500,  # 10,000 tx -> $6.9/tx!
+    )
+    at_grok = evaluate_anti_top(grok_pair, cfg, now_ms=now_ms)
+    assert not at_grok.passed and not at_grok.wait_dip_only
+    assert any(c.id == "orderflow_quality" and not c.passed for c in at_grok.checks)
+
+    # 5. Nol overlap Jalur 1 vs Jalur 2: Veteran Swing (>=7hri, $2.2M MC) dengan 1h +45% WAJIB tidak lolos viral bypass!
+    vet_overheated = _make_pair(
+        mint="9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
+        symbol="JOB",
+        market_cap=2_200_000.0,
+        liquidity_usd=210_000.0,
+        vol_m5=70_000.0,
+        vol_h1=620_000.0,
+        vol_h6=1_200_000.0,
+        vol_h24=2_100_000.0,
+        buys_m5=520,
+        sells_m5=380,  # $77.8/tx
+        buys_h1=4100,
+        sells_h1=3200,
+        buys_h6=8500,
+        sells_h6=7200,
+        buys_h24=16000,
+        sells_h24=14000,
+        price_change_m5=6.0,
+        price_change_h1=45.0,  # > +28% batas Veteran Swing!
+        price_change_h6=28.0,
+        price_change_h24=42.0,
+        pool_count=3,
+        pair_created_at_ms=now_ms - 18 * 24 * 60 * 60_000,
+    )
+    at_vet = evaluate_anti_top(vet_overheated, cfg, now_ms=now_ms)
+    assert at_vet.signal_track == "VETERAN_SWING"
+    assert not at_vet.passed
+    assert any(c.id == "parabolic_cap" and not c.passed for c in at_vet.checks)
+
+

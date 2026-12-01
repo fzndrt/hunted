@@ -235,7 +235,11 @@ function needsLatestDexFallback(pair: DexPairLike | null): boolean {
   if (!pair) return true;
   const liq = Number(pair.liquidity?.usd) || 0;
   const dex = String(pair.dexId ?? '').trim().toLowerCase();
-  return liq < 5_000 || BONDING_CURVE_DEX_IDS.has(dex);
+  if (liq < 5_000 || BONDING_CURVE_DEX_IDS.has(dex)) return true;
+  const poolCount = Math.max(1, Number(pair.poolCount) || 1);
+  const volH1 = Number(pair.volume?.h1) || 0;
+  const mc = Number(pair.marketCap) || Number(pair.fdv) || 0;
+  return poolCount <= 1 && (volH1 >= 150_000 || (mc >= 120_000 && volH1 >= 45_000));
 }
 
 function selectBestSolanaPair(pairs: DexPairLike[], mint: string): DexPairLike | null {
@@ -256,6 +260,23 @@ function selectBestSolanaPair(pairs: DexPairLike[], mint: string): DexPairLike |
     solPairs.push(p);
   }
   if (solPairs.length === 0) return null;
+
+  const activePoolCount = Math.max(
+    1,
+    solPairs.filter(
+      (c) =>
+        (Number(c.liquidity?.usd) || 0) >= 2_000 &&
+        Boolean(VERIFIED_HARD_QUOTE_MINTS[String(c.quoteToken?.address ?? '').trim()])
+    ).length
+  );
+  const anyBoosted = solPairs.some((c) => (Number(c.boosts?.active) || 0) > 0);
+  const richestInfo =
+    solPairs.find(
+      (c) =>
+        (Array.isArray(c.info?.socials) && c.info.socials.length > 0) ||
+        (Array.isArray(c.info?.websites) && c.info.websites.length > 0)
+    )?.info ?? solPairs[0].info;
+
   solPairs.sort((a, b) => {
     const aHard = VERIFIED_HARD_QUOTE_MINTS[String(a.quoteToken?.address ?? '')] ? 1 : 0;
     const bHard = VERIFIED_HARD_QUOTE_MINTS[String(b.quoteToken?.address ?? '')] ? 1 : 0;
@@ -263,9 +284,18 @@ function selectBestSolanaPair(pairs: DexPairLike[], mint: string): DexPairLike |
     const aNonBc = BONDING_CURVE_DEX_IDS.has(String(a.dexId ?? '').toLowerCase()) ? 0 : 1;
     const bNonBc = BONDING_CURVE_DEX_IDS.has(String(b.dexId ?? '').toLowerCase()) ? 0 : 1;
     if (aNonBc !== bNonBc) return bNonBc - aNonBc;
-    return (Number(b.liquidity?.usd) || 0) - (Number(a.liquidity?.usd) || 0);
+    const liqDiff = (Number(b.liquidity?.usd) || 0) - (Number(a.liquidity?.usd) || 0);
+    if (liqDiff !== 0) return liqDiff;
+    return (Number(b.volume?.h1) || 0) - (Number(a.volume?.h1) || 0);
   });
-  return solPairs[0];
+
+  const winner = solPairs[0];
+  return {
+    ...winner,
+    poolCount: activePoolCount,
+    boosts: anyBoosted ? { active: Math.max(1, Number(winner.boosts?.active) || 1) } : winner.boosts,
+    info: winner.info ?? richestInfo,
+  };
 }
 
 function buildTokenLinks(mint: string, pairAddress: string) {
@@ -550,17 +580,38 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     }
   }
 
-  // v5.7 Batch Fallback: enrich missing / bonding-curve / low-LP mints (e.g. Meteora DAMM-v2) via /latest/dex/tokens/
-  const needsLatestMints = mintList.filter((m) =>
-    needsLatestDexFallback(selectBestSolanaPair(pairsByMint.get(m) ?? [], m))
-  );
-  if (needsLatestMints.length > 0) {
-    const latestTarget = new Set(needsLatestMints.slice(0, 25));
-    const latestResp = await fetchJsonWithTimeout<{ pairs?: DexPairLike[] }>(
-      `https://api.dexscreener.com/latest/dex/tokens/${Array.from(latestTarget).join(',')}`,
-      4000
+  // v5.8 Fast Parallel Batch Fallback: enrich missing / bonding-curve / low-LP & truncated multi-pool mints via /latest/dex/tokens/
+  const needsLatestMeta: Array<{ tier: number; volH1: number; mint: string }> = [];
+  for (const m of mintList) {
+    const bestV1 = selectBestSolanaPair(pairsByMint.get(m) ?? [], m);
+    if (!needsLatestDexFallback(bestV1)) continue;
+    const liq = Number(bestV1?.liquidity?.usd) || 0;
+    const dex = String(bestV1?.dexId ?? '').trim().toLowerCase();
+    const isMissingOrCurve = !bestV1 || liq < 5_000 || BONDING_CURVE_DEX_IDS.has(dex);
+    needsLatestMeta.push({
+      tier: isMissingOrCurve ? 2 : 1,
+      volH1: Number(bestV1?.volume?.h1) || 0,
+      mint: m,
+    });
+  }
+  if (needsLatestMeta.length > 0) {
+    needsLatestMeta.sort((a, b) => (b.tier !== a.tier ? b.tier - a.tier : b.volH1 - a.volH1));
+    const latestMints = needsLatestMeta.slice(0, 50).map((x) => x.mint);
+    const latestTarget = new Set(latestMints);
+    const latestChunks: string[][] = [];
+    for (let i = 0; i < latestMints.length; i += 25) {
+      latestChunks.push(latestMints.slice(i, i + 25));
+    }
+    const latestResponses = await Promise.all(
+      latestChunks.map((chunk) =>
+        fetchJsonWithTimeout<{ pairs?: DexPairLike[] }>(
+          `https://api.dexscreener.com/latest/dex/tokens/${chunk.join(',')}`,
+          4000
+        )
+      )
     );
-    if (Array.isArray(latestResp?.pairs)) {
+    for (const latestResp of latestResponses) {
+      if (!Array.isArray(latestResp?.pairs)) continue;
       for (const p of latestResp.pairs) {
         if (String(p.chainId ?? '').toLowerCase() !== 'solana') continue;
         const mint = String(p.baseToken?.address ?? '').trim();
