@@ -2737,3 +2737,213 @@ def test_v58_infinite_multipool_enrichment_and_mega_viral_reclaim() -> None:
     assert any(c.id == "parabolic_cap" and not c.passed for c in at_vet.checks)
 
 
+def test_v59_micro_scalp_20k_to_70k_and_tri_track_isolation() -> None:
+    """
+    Replay v5.9 — Arsitektur Tri-Track Zero Overlap (Jalur 3: MICRO_SCALP $20K-$42K -> TP $68K-$72K):
+      1) Koin post-migrasi DEX (PumpSwap) bersih di MC $22K & $34K (LP >= $8.5K & >= 22% MC, 0 Boost,
+         5m reclaim hijau, Vol5m >= $3.5K, Vol1h >= $22K, >= 180H, RC <= 15, Dev <= 2%, Jupiter RT lolos)
+         -> WAJIB lolos sebagai MICRO_SCALP, verdict ENTRY_READY, SL -18%, TP2 $68K-$72K, dan alert kuning 🟡!
+      2) Bonding curve mentah (pumpfun / meteoradbc) di MC $22K -> WAJIB HARD VETO di Layer 2A.
+      3) Falling knife (5m -2% atau 1h -25%), Paid Boost, atau wash-bot ($15/tx) di MC $28K-$30K -> WAJIB VETO.
+      4) Keamanan lemah di MC $28K (holders=110 < 180, holders=0 fail-closed, RC=22 > 15, atau Dev=2.4% > 2.0%)
+         -> WAJIB HARD VETO di Layer 1 (require_micro_scalp=True).
+      5) Isolasi nol-overlap Tri-Track:
+         - $22K-$42K -> MICRO_SCALP (CORRIDOR_M_MICRO_SCALP)
+         - $48K -> EARLY_MICROCAP (CORRIDOR_A_EARLY)
+         - $2.2M >=7hri -> VETERAN_SWING (CORRIDOR_E_VETERAN_SWING)
+         - Routing TELEGRAM_MICRO_CHAT_ID terpisah (dan fallback ke TELEGRAM_CHAT_ID jika kosong).
+    """
+    from dataclasses import replace
+
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+    from bot.telegram_notifier import TelegramNotifier, format_entry_alert
+
+    cfg = BotConfig()
+    now_ms = 1_796_000_000_000
+
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(GateCheck("jup_rt", "EXECUTION", "RT", True, "PASS", "-1.4%", "<=4.5%", "OK"),),
+        round_trip_loss_01_sol_pct=1.4,
+        depth_loss_1_sol_pct=6.2,
+        buy_impact_01_sol_pct=0.5,
+        sell_impact_01_sol_pct=0.9,
+    )
+
+    clean_micro_rc = _clean_rugcheck()
+    clean_micro_rc["score_normalised"] = 3
+    clean_micro_rc["risks"] = []
+    clean_micro_rc["totalHolders"] = 220  # $100/H at $22K, $154/H at $34K (<= $200/H)
+    clean_micro_rc["markets"] = [
+        {"marketType": "pumpswap", "lp": {"lpLockedPct": 99.5, "lpLockedUSD": 9_500}}
+    ]
+
+    # --- 1A. Koin Post-Migrasi Bersih di MC $22K (Dip-Reclaim) ---
+    micro_22k = _make_pair(
+        mint="Micro22kCleanPostMigrationDex111111111111111",
+        symbol="MICRO22K",
+        name="Micro Clean Reclaim",
+        dex_id="pumpswap",
+        market_cap=22_000.0,
+        liquidity_usd=9_500.0,  # 43.2% MC >= 22% & >= $8.5K
+        vol_m5=4_800.0,
+        vol_h1=32_000.0,        # Turn1h = 1.45x >= 0.65x
+        vol_h6=48_000.0,
+        vol_h24=48_000.0,
+        buys_m5=82,
+        sells_m5=58,            # 140 tx -> $34.3/tx, 58.6% buy
+        buys_h1=540,
+        sells_h1=440,           # 980 tx -> $32.7/tx, 55.1% buy
+        buys_h6=820,
+        sells_h6=680,
+        buys_h24=820,
+        sells_h24=680,
+        price_change_m5=4.5,
+        price_change_h1=-5.0,   # Dip-reclaim sehat dalam [-10%, +140%]
+        price_change_h6=12.0,
+        price_change_h24=12.0,
+        pool_count=1,
+        is_boosted=False,
+        has_socials=True,
+        social_count=1,
+        pair_created_at_ms=now_ms - 45 * 60_000,
+    )
+    at_22 = evaluate_anti_top(micro_22k, cfg, now_ms=now_ms)
+    assert at_22.passed, f"MICRO22K L2A failed: {[c.detail for c in at_22.checks if not c.passed]}"
+    assert at_22.is_micro_scalp is True
+    assert at_22.signal_track == "MICRO_SCALP"
+    assert at_22.corridor_id == "CORRIDOR_M_MICRO_SCALP"
+
+    sec_22 = evaluate_security(micro_22k, clean_micro_rc, now_ms=now_ms, require_micro_scalp=True)
+    assert sec_22.passed, f"MICRO22K L1 failed: {[c.detail for c in sec_22.checks if not c.passed]}"
+
+    audit_22 = score_and_finalize(micro_22k, sec_22, at_22, exec_ok, cfg)
+    assert audit_22.verdict == "ENTRY_READY"
+    assert audit_22.signal_track == "MICRO_SCALP"
+    assert audit_22.trade_plan is not None
+    assert audit_22.trade_plan.hard_stop_pct == 18.0
+    assert 68_000.0 <= audit_22.trade_plan.tp2_mc <= 72_000.0
+
+    msg_22 = format_entry_alert(audit_22)
+    assert msg_22.startswith("🟡")
+    assert "[JALUR 3 · MICRO-SCALP" in msg_22
+    assert "jup.ag" in msg_22
+    assert "[JALUR 1" not in msg_22 and "[JALUR 2" not in msg_22
+
+    # --- 1B. Koin Post-Migrasi Bersih di MC $34K ---
+    micro_34k = replace(
+        micro_22k,
+        mint="Micro34kCleanPostMigrationDex222222222222222",
+        symbol="MICRO34K",
+        market_cap=34_000.0,
+        liquidity_usd=12_000.0,  # 35.3% MC >= 22%
+        vol_m5=6_200.0,
+        vol_h1=44_000.0,
+        price_change_m5=6.2,
+        price_change_h1=28.0,
+    )
+    at_34 = evaluate_anti_top(micro_34k, cfg, now_ms=now_ms)
+    sec_34 = evaluate_security(micro_34k, clean_micro_rc, now_ms=now_ms, require_micro_scalp=True)
+    audit_34 = score_and_finalize(micro_34k, sec_34, at_34, exec_ok, cfg)
+    assert at_34.passed and at_34.is_micro_scalp and sec_34.passed
+    assert audit_34.verdict == "ENTRY_READY"
+    assert audit_34.trade_plan is not None
+    assert 68_000.0 <= audit_34.trade_plan.tp2_mc <= 72_000.0
+
+    # --- 2. Bonding Curve Mentah (pumpfun / meteoradbc) di $22K -> WAJIB HARD VETO ---
+    for bc_dex in ("pumpfun", "meteoradbc"):
+        bc_pair = replace(micro_22k, dex_id=bc_dex)
+        at_bc = evaluate_anti_top(bc_pair, cfg, now_ms=now_ms)
+        assert not at_bc.passed and not at_bc.wait_dip_only
+        assert any(c.id == "entry_corridor" and not c.passed for c in at_bc.checks)
+
+    # --- 3. Falling Knife, Paid Boost, & Wash-Bot di $28K-$30K -> WAJIB VETO ---
+    knife_5m = replace(micro_22k, market_cap=28_000.0, price_change_m5=-2.0)
+    at_k5 = evaluate_anti_top(knife_5m, cfg, now_ms=now_ms)
+    assert not at_k5.passed
+
+    knife_1h = replace(micro_22k, market_cap=28_000.0, price_change_h1=-25.0)
+    at_k1h = evaluate_anti_top(knife_1h, cfg, now_ms=now_ms)
+    assert not at_k1h.passed
+
+    boosted_micro = replace(micro_22k, market_cap=30_000.0, is_boosted=True)
+    at_boost = evaluate_anti_top(boosted_micro, cfg, now_ms=now_ms)
+    assert not at_boost.passed
+    assert any(c.id == "paid_boost_guard" and not c.passed for c in at_boost.checks)
+
+    wash_micro = replace(micro_22k, market_cap=30_000.0, vol_m5=4_500.0, buys_m5=180, sells_m5=120)  # $15/tx < $25/tx
+    at_wash = evaluate_anti_top(wash_micro, cfg, now_ms=now_ms)
+    assert not at_wash.passed
+    assert any(c.id == "orderflow_quality" and not c.passed for c in at_wash.checks)
+
+    # --- 4. Layer 1 Security Fail-Closed untuk Micro-Scalp ---
+    micro_28k = replace(micro_22k, market_cap=28_000.0, liquidity_usd=10_500.0)
+
+    rc_low_holders = {**clean_micro_rc, "totalHolders": 110}
+    sec_low_h = evaluate_security(micro_28k, rc_low_holders, now_ms=now_ms, require_micro_scalp=True)
+    assert not sec_low_h.passed
+    assert any(c.id == "organic_holders" and not c.passed for c in sec_low_h.checks)
+
+    rc_zero_holders = {**clean_micro_rc, "totalHolders": 0}
+    sec_zero_h = evaluate_security(micro_28k, rc_zero_holders, now_ms=now_ms, require_micro_scalp=True)
+    assert not sec_zero_h.passed
+    assert any(c.id == "organic_holders" and not c.passed for c in sec_zero_h.checks)
+
+    rc_high_score = {**clean_micro_rc, "score_normalised": 22}
+    sec_rc = evaluate_security(micro_28k, rc_high_score, now_ms=now_ms, require_micro_scalp=True)
+    assert not sec_rc.passed
+    assert any(c.id == "rugcheck_integrity" and not c.passed for c in sec_rc.checks)
+
+    rc_dev_24 = {
+        **clean_micro_rc,
+        "creator": "DevWalletMicroScalpTest111111111111111111111",
+        "topHolders": [
+            {"owner": "DevWalletMicroScalpTest111111111111111111111", "pct": 2.4},
+            *clean_micro_rc["topHolders"][1:],
+        ],
+    }
+    sec_dev = evaluate_security(micro_28k, rc_dev_24, now_ms=now_ms, require_micro_scalp=True)
+    assert not sec_dev.passed
+    assert any(c.id == "dev_supply" and not c.passed for c in sec_dev.checks)
+
+    # --- 5. Isolasi Nol-Overlap Tri-Track & Routing Chat Telegram ---
+    early_48k = _make_pair(
+        symbol="EARLY48K",
+        market_cap=48_000.0,
+        liquidity_usd=16_000.0,
+        vol_m5=12_000.0,
+        vol_h1=48_000.0,
+        vol_h24=48_000.0,
+        buys_m5=110,
+        sells_m5=70,
+        buys_h1=450,
+        sells_h1=320,
+        price_change_m5=6.0,
+        price_change_h1=45.0,
+        price_change_h24=45.0,
+        pair_created_at_ms=now_ms - 30 * 60_000,
+    )
+    at_48 = evaluate_anti_top(early_48k, cfg, now_ms=now_ms)
+    assert at_48.corridor_id == "CORRIDOR_A_EARLY"
+    assert at_48.signal_track == "EARLY_MICROCAP"
+    assert at_48.is_micro_scalp is False
+
+    cfg_split = BotConfig(
+        telegram_bot_token="tok",
+        telegram_chat_id="111",
+        telegram_swing_chat_id="222",
+        telegram_micro_chat_id="333",
+    )
+    tg_split = TelegramNotifier(cfg_split)
+    assert tg_split.target_chat_for_audit(audit_22) == "333"
+
+    cfg_fallback = BotConfig(
+        telegram_bot_token="tok",
+        telegram_chat_id="111",
+        telegram_swing_chat_id="222",
+        telegram_micro_chat_id="",
+    )
+    tg_fb = TelegramNotifier(cfg_fallback)
+    assert tg_fb.target_chat_for_audit(audit_22) == "111"

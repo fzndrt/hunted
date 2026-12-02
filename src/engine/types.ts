@@ -1,8 +1,9 @@
 export type Verdict = 'ENTRY_READY' | 'WATCH_PULLBACK' | 'REJECTED';
 
-export type SignalTrack = 'EARLY_MICROCAP' | 'VETERAN_SWING';
+export type SignalTrack = 'MICRO_SCALP' | 'EARLY_MICROCAP' | 'VETERAN_SWING';
 
 export type CorridorId =
+  | 'M_MICRO_SCALP'
   | 'A_PRE_100K'
   | 'B_POST_100K'
   | 'C_MID_EXPANSION'
@@ -117,6 +118,7 @@ export interface AntiTopResult {
     isSteadyOrganicClimber?: boolean;
     isBoosted?: boolean;
     hasCommunityPresence?: boolean;
+    isMicroScalp?: boolean;
     isVeteranSwing?: boolean;
     signalTrack?: SignalTrack;
   };

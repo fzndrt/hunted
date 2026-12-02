@@ -100,6 +100,7 @@ async def audit_pair(
         require_hyper_viral_holders=anti_top.is_hyper_viral_fasttrack,
         require_steady_climber_holders=anti_top.is_steady_organic_climber,
         require_veteran_swing=anti_top.is_veteran_swing,
+        require_micro_scalp=anti_top.is_micro_scalp,
     )
 
     # Layer 2B: Verifikasi Struktur Candle OHLCV asli (Anti-Pucuk Blow-Off & Klasifikasi Konsolidasi Harian)
@@ -196,11 +197,40 @@ async def run_scan_cycle(
             p.vol_h1,
         )
 
-    eligible = [
+    from .feeds import BONDING_CURVE_DEX_IDS
+
+    # Jalur 3 (Micro-Scalp Post-Migration $20K–$42K → TP $70K):
+    # Diurutkan berdasarkan VELOCITY RELATIF (Vol5m/MC & Vol1h/MC) agar koin $20K–$40K tidak kalah antrean dari koin $200K!
+    micro_scalp_pool = [
         p
         for p in candidates
         if (
-            (20_000.0 <= p.market_cap <= 450_000.0 and p.liquidity_usd >= 10_000.0)
+            19_500.0 <= p.market_cap <= 43_000.0
+            and p.liquidity_usd >= 8_500.0
+            and (p.liquidity_usd / max(1.0, p.market_cap)) >= 0.22
+            and p.dex_id.strip().lower() not in BONDING_CURVE_DEX_IDS
+            and (not p.is_boosted)
+            and p.vol_m5 >= 3_000.0
+            and p.price_change_m5 >= 1.0
+        )
+    ]
+    micro_scalp_pool.sort(
+        key=lambda p: (
+            1 if "watchlist_rescan" in p.feed_sources else 0,
+            1 if (p.has_socials or p.has_website) else 0,
+            round(p.vol_m5 / max(1.0, p.market_cap), 3),
+            round(p.vol_h1 / max(1.0, p.market_cap), 3),
+        ),
+        reverse=True,
+    )
+    micro_mints = {p.mint for p in micro_scalp_pool}
+
+    eligible = [
+        p
+        for p in candidates
+        if p.mint not in micro_mints
+        and (
+            (42_000.0 <= p.market_cap <= 450_000.0 and p.liquidity_usd >= 10_000.0)
             or (450_000.0 < p.market_cap <= 900_000.0 and p.vol_h1 >= 220_000.0 and p.liquidity_usd >= 38_000.0)
         )
         and not (_age_min(p) < 20.0 * 60.0 and (p.price_change_h24 >= 2_000.0 or p.price_change_h6 >= 1_200.0))
@@ -231,7 +261,7 @@ async def run_scan_cycle(
         reverse=True,
     )
 
-    # Bagi slot Stage-2 antara Jalur 1 (Intraday + Konsolidasi Harian Micro-Cap) dan Jalur 2 (Veteran Swing)
+    # Bagi slot Stage-2 tanpa overlap: Jalur 3 Micro-Scalp (3) + Jalur 1 Intraday & Daily + Jalur 2 Veteran Swing (3)
     daily_pool = [p for p in eligible if _age_min(p) >= 20.0 * 60.0]
     intraday_pool = [p for p in eligible if _age_min(p) < 20.0 * 60.0]
 
@@ -239,12 +269,14 @@ async def run_scan_cycle(
     intraday_pool.sort(key=_candidate_rank, reverse=True)
 
     effective_limit = min(max_stage2, 12) if cfg.is_vercel else max_stage2
+    micro_slots = min(len(micro_scalp_pool), 3)
     veteran_slots = min(len(veteran_swing_pool), 3)
-    daily_slots = min(len(daily_pool), 3)
-    intraday_slots = max(0, effective_limit - daily_slots - veteran_slots)
+    daily_slots = min(len(daily_pool), 2)
+    intraday_slots = max(0, effective_limit - micro_slots - daily_slots - veteran_slots)
 
     to_audit: list[PairSnapshot] = (
-        intraday_pool[:intraday_slots]
+        micro_scalp_pool[:micro_slots]
+        + intraday_pool[:intraday_slots]
         + daily_pool[:daily_slots]
         + veteran_swing_pool[:veteran_slots]
     )
@@ -252,6 +284,7 @@ async def run_scan_cycle(
         seen = {p.mint for p in to_audit}
         for p in (
             intraday_pool[intraday_slots:]
+            + micro_scalp_pool[micro_slots:]
             + daily_pool[daily_slots:]
             + veteran_swing_pool[veteran_slots:]
         ):

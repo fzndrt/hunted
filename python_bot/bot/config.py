@@ -89,9 +89,19 @@ class EntryCorridor:
 
 ENTRY_CORRIDORS: tuple[EntryCorridor, ...] = (
     EntryCorridor(
+        corridor_id="CORRIDOR_M_MICRO_SCALP",
+        label="Jalur 3 · Micro-Scalp Post-Migration ($20K–$42K → TP $70K)",
+        min_mc=20_000.0,
+        max_mc=42_000.0,
+        ceiling_mc=72_000.0,
+        default_hard_stop_pct=18.0,
+        default_tp1_pct=45.0,
+        default_tp2_pct=90.0,
+    ),
+    EntryCorridor(
         corridor_id="CORRIDOR_A_EARLY",
-        label="Corridor A (Early Post-Migration $25K–$92K)",
-        min_mc=25_000.0,
+        label="Corridor A (Early Post-Migration $42K–$92K)",
+        min_mc=42_000.01,
         max_mc=92_000.0,
         ceiling_mc=125_000.0,
         default_hard_stop_pct=16.0,
@@ -172,6 +182,7 @@ def _env_bool(key: str, default: bool) -> bool:
 class BotConfig:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    telegram_micro_chat_id: str = ""
     telegram_swing_chat_id: str = ""
     telegram_webhook_secret: str = ""
     cron_secret: str = ""
@@ -231,6 +242,7 @@ class BotConfig:
         return cls(
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
+            telegram_micro_chat_id=os.getenv("TELEGRAM_MICRO_CHAT_ID", "").strip(),
             telegram_swing_chat_id=os.getenv("TELEGRAM_SWING_CHAT_ID", "").strip(),
             telegram_webhook_secret=os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip(),
             cron_secret=os.getenv("CRON_SECRET", "").strip(),

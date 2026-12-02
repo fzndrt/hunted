@@ -27,9 +27,14 @@ def find_corridor(
     return None
 
 
+BONDING_CURVE_DEX_IDS_L2: frozenset[str] = frozenset(
+    {"meteoradbc", "pumpfun", "moonshot", "boop"}
+)
+
+
 def classify_red_zone_label(mc: float, age_minutes: float = 0.0) -> str:
-    if mc < 25_000:
-        return "Red Zone (< $25K Micro-Cap)"
+    if mc < 20_000:
+        return "Red Zone (< $20K Ultra-Micro)"
     if mc > 10_000_000:
         return "Mega-Cap (> $10M di luar target swing)"
     if mc > 850_000 and age_minutes < VETERAN_MIN_AGE_MINUTES:
@@ -148,8 +153,19 @@ def evaluate_anti_top(
 
     is_veteran_age = age_minutes >= VETERAN_MIN_AGE_MINUTES
     corridor = find_corridor(projected_entry_mc, cfg.include_midcap_corridor, age_minutes=age_minutes)
+    is_corridor_m = corridor is not None and corridor.corridor_id == "CORRIDOR_M_MICRO_SCALP"
     is_corridor_d = corridor is not None and corridor.corridor_id == "CORRIDOR_D_VIRAL_BASE"
     is_corridor_e = corridor is not None and corridor.corridor_id == "CORRIDOR_E_VETERAN_SWING"
+    is_bonding_curve_dex = pair.dex_id.strip().lower() in BONDING_CURVE_DEX_IDS_L2
+
+    # Jalur 3 — Micro-Scalp Post-Migration ($20K–$42K → TP $70K):
+    # WAJIB sudah lulus migrasi ke DEX (bukan bonding curve mentah), LP >= $8.5K & >= 22% MC, dan non-boosted!
+    is_micro_scalp = (
+        is_corridor_m
+        and (not is_bonding_curve_dex)
+        and liq_usd >= 8_500.0
+        and liq_mc_ratio_pct >= 22.0
+    )
 
     # Corridor D ($390K–$850K) HANYA diizinkan jika memenuhi syarat ketat Viral Base Breakout
     corridor_d_qualified = (
@@ -166,12 +182,23 @@ def evaluate_anti_top(
         and liq_usd >= 80_000.0
         and liq_mc_ratio_pct >= 4.5
     )
-    signal_track = "VETERAN_SWING" if is_veteran_swing else "EARLY_MICROCAP"
+    signal_track = (
+        "VETERAN_SWING"
+        if is_veteran_swing
+        else ("MICRO_SCALP" if is_corridor_m else "EARLY_MICROCAP")
+    )
     corridor_ok = (corridor is not None) and (
-        (not is_corridor_d or corridor_d_qualified)
+        (not is_corridor_m or is_micro_scalp)
+        and (not is_corridor_d or corridor_d_qualified)
         and (not is_corridor_e or is_veteran_swing)
     )
-    if is_corridor_d and not corridor_d_qualified:
+    if is_corridor_m and not is_micro_scalp:
+        corridor_label = (
+            "Bonding Curve Belum Lulus DEX (Ditolak — Tunggu Lulus PumpSwap/Meteora)"
+            if is_bonding_curve_dex
+            else "Micro-Scalp LP Tipis ($20K–$42K wajib LP >= $8.5K & >= 22% MC)"
+        )
+    elif is_corridor_d and not corridor_d_qualified:
         corridor_label = "Late-Stage Top (> $390K tanpa Viral Base)"
     elif is_corridor_e and not is_veteran_swing:
         corridor_label = "Veteran Swing LP Tipis (> $850K butuh LP >= $80K & >= 4.5% MC)"
@@ -200,9 +227,13 @@ def evaluate_anti_top(
 
     if corridor_ok:
         corridor_severity = "PASS"
-    elif (is_corridor_d and not corridor_d_qualified) or (is_corridor_e and not is_veteran_swing):
+    elif (
+        (is_corridor_m and not is_micro_scalp)
+        or (is_corridor_d and not corridor_d_qualified)
+        or (is_corridor_e and not is_veteran_swing)
+    ):
         corridor_severity = "VETO"
-    elif projected_entry_mc < 25_000 or projected_entry_mc > 10_000_000 or (projected_entry_mc > 850_000 and not is_veteran_age):
+    elif projected_entry_mc < 20_000 or projected_entry_mc > 10_000_000 or (projected_entry_mc > 850_000 and not is_veteran_age):
         corridor_severity = "VETO"
     else:
         corridor_severity = "WAIT_DIP"
@@ -211,24 +242,32 @@ def evaluate_anti_top(
         GateCheck(
             id="entry_corridor",
             layer="ANTI_TOP",
-            label="Koridor Entry (Jalur 1: A–D Micro-Cap | Jalur 2: E Veteran Swing >=7hri)",
+            label="Koridor Entry (Jalur 3: $20K–$42K | Jalur 1: $42K–$850K | Jalur 2: $850K–$10M)",
             passed=corridor_ok,
             severity=corridor_severity,
             actual=f"Proj ${projected_entry_mc:,.0f} ({corridor_label})",
-            threshold="$25K–$850K (Jalur 1) | E:$850K–$10M Usia>=7hri LP>=$80K (Jalur 2)",
+            threshold="J3:$20K–$42K LP>=$8.5K(>=22%) | J1:$42K–$850K | J2:$850K–$10M >=7hri",
             detail=(
-                f"[JALUR 2 · VETERAN SWING] Masuk {corridor_label} (usia {age_minutes / 1440.0:.1f} hari, LP ${liq_usd:,.0f})."
-                if is_veteran_swing and corridor_ok
+                f"[JALUR 3 · MICRO-SCALP] Masuk {corridor_label} (LP ${liq_usd:,.0f} = {liq_mc_ratio_pct:.0f}% MC, target TP $70K)."
+                if is_micro_scalp and corridor_ok
                 else (
-                    f"Masuk {corridor_label} setelah kompensasi delay {cfg.reaction_delay_sec}s (+{projected_drift_pct:.1f}%)."
-                    if corridor_ok
+                    f"[JALUR 2 · VETERAN SWING] Masuk {corridor_label} (usia {age_minutes / 1440.0:.1f} hari, LP ${liq_usd:,.0f})."
+                    if is_veteran_swing and corridor_ok
                     else (
-                        f"DITOLAK: MC ${projected_entry_mc:,.0f} di atas $390K namun belum memenuhi syarat Viral Base (wajib Vol1h >= $250K, Vol5m >= $15K, Liq >= $40K, 5m <= +18%)."
-                        if is_corridor_d and not corridor_d_qualified
+                        f"Masuk {corridor_label} setelah kompensasi delay {cfg.reaction_delay_sec}s (+{projected_drift_pct:.1f}%)."
+                        if corridor_ok
                         else (
-                            f"DITOLAK: Veteran Swing > $850K wajib LP >= $80K & >= 4.5% MC (aktual ${liq_usd:,.0f}, {liq_mc_ratio_pct:.1f}% MC)."
-                            if is_corridor_e and not is_veteran_swing
-                            else f"Berada di {corridor_label} — di luar koridor aman."
+                            f"DITOLAK: {corridor_label} (LP aktual ${liq_usd:,.0f}, {liq_mc_ratio_pct:.1f}% MC)."
+                            if is_corridor_m and not is_micro_scalp
+                            else (
+                                f"DITOLAK: MC ${projected_entry_mc:,.0f} di atas $390K namun belum memenuhi syarat Viral Base (wajib Vol1h >= $250K, Vol5m >= $15K, Liq >= $40K, 5m <= +18%)."
+                                if is_corridor_d and not corridor_d_qualified
+                                else (
+                                    f"DITOLAK: Veteran Swing > $850K wajib LP >= $80K & >= 4.5% MC (aktual ${liq_usd:,.0f}, {liq_mc_ratio_pct:.1f}% MC)."
+                                    if is_corridor_e and not is_veteran_swing
+                                    else f"Berada di {corridor_label} — di luar koridor aman."
+                                )
+                            )
                         )
                     )
                 )
@@ -293,20 +332,28 @@ def evaluate_anti_top(
         28.0
         if is_veteran_swing
         else (
-            cfg.max_h1_change_pct
-            if is_proven_runner
-            else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+            140.0
+            if is_micro_scalp
+            else (
+                cfg.max_h1_change_pct
+                if is_proven_runner
+                else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+            )
         )
     )
-    effective_max_m5 = 12.0 if is_veteran_swing else (18.0 if is_corridor_d else cfg.max_m5_change_pct)
+    effective_max_m5 = (
+        12.0
+        if is_veteran_swing
+        else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+    )
 
-    # v5.2/v5.6 Anti-Falling-Knife:
+    # v5.2/v5.6/v5.9 Anti-Falling-Knife:
+    # - Jalur 3 Micro-Scalp ($20K–$42K): WAJIB pantulan hijau aktif 5m [+1.5%..+20%], 1h [-10%..+140%] (izinkan dip-reclaim pasca-migrasi)
     # - Jalur 2 Veteran Swing: WAJIB aktif hijau terkendali (5m [+0.8%..+12%], 1h [+2.0%..+28%])
     # - Koin biasa: WAJIB 5m >= 0.0% & 1h >= -2.0% (dilarang beli candle merah yang mulai turun!)
-    # - Hyper-Viral / Viral Pullback aktif (Vol5m >= $25K, Vol1h >= $250K, Buy5m >= 52% & Buy1h >= 53%): toleransi ringan hingga -1.5% 5m
-    # - Koin Harian (>= 20j): wajib 5m >= +1.0% & 1h >= -4.0% (konfirmasi bangun hijau!)
     viral_mild_pullback_allowed = (
         (not is_veteran_swing)
+        and (not is_micro_scalp)
         and is_viral_velocity
         and pair.vol_m5 >= 25_000.0
         and pair.vol_h1 >= 250_000.0
@@ -316,6 +363,9 @@ def evaluate_anti_top(
     if is_veteran_swing:
         m5_floor = 0.8
         h1_floor = 2.0
+    elif is_micro_scalp:
+        m5_floor = 1.5
+        h1_floor = -10.0
     elif is_daily_coin:
         m5_floor = 1.0
         h1_floor = -4.0
@@ -327,9 +377,10 @@ def evaluate_anti_top(
         h1_floor = -2.0
 
     # v5.4 Corridor A Revival (CTO/Kebangkitan dari dasar kecil $5K -> $61K seperti Zhaki #55):
-    # MC masih kecil (<= $92K) & tren 6h/24h terkendali (<= +160% / <= +220%), hanya 1h yg tinggi akibat efek pembagi dasar kecil!
     is_corridor_a_revival = (
-        age_minutes >= 90.0
+        (not is_micro_scalp)
+        and (not is_veteran_swing)
+        and age_minutes >= 90.0
         and spot_mc <= 92_000.0
         and pair.vol_m5 >= 10_000.0
         and pair.vol_h1 >= 55_000.0
@@ -345,9 +396,8 @@ def evaluate_anti_top(
     m5_falling = p_m5 < m5_floor
     h1_falling = p_h1 < h1_floor
     m5_too_hot = p_m5 > effective_max_m5
-    # Kunci v5.5/v5.8: koin viral biasa (Jalur 1 saja, nol overlap dgn Jalur 2 Veteran Swing) HANYA boleh melampaui batas fresh hingga +420% 1h.
-    # Di atas +420% 1h HANYA diizinkan untuk Mega-Viral Multi-Pool ($Zero / $INFINITE) atau Revival Koridor A (Zhaki).
-    viral_h1_cap_ok = (not is_veteran_swing) and (
+    # Kunci v5.5/v5.9: viral bypass hanya untuk Jalur 1 (nol overlap dgn Jalur 2 Veteran Swing maupun Jalur 3 Micro-Scalp!)
+    viral_h1_cap_ok = (not is_veteran_swing) and (not is_micro_scalp) and (
         is_mega_viral_flow or (is_viral_velocity and p_h1 <= 420.0)
     )
     h1_too_hot = (p_h1 > effective_max_h1) and (not viral_h1_cap_ok) and (not is_corridor_a_revival)
@@ -382,9 +432,15 @@ def evaluate_anti_top(
         )
     )
 
-    # 4. Likuiditas Minimum & Rasio LP/MC (Anti-Thin Pool — Veteran Swing $850K–$10M wajib >= $80K & >= 4.5% MC)
-    min_liq_req = 80_000.0 if is_veteran_swing else (40_000.0 if is_corridor_d else cfg.min_liquidity_usd)
-    min_liq_ratio_req = 4.5 if is_veteran_swing else (7.0 if is_corridor_d else 8.0)
+    # 4. Likuiditas Minimum & Rasio LP/MC (J3 Micro-Scalp >= $8.5K & >= 22% MC | J2 Veteran >= $80K & >= 4.5% MC)
+    min_liq_req = (
+        80_000.0
+        if is_veteran_swing
+        else (8_500.0 if is_micro_scalp else (40_000.0 if is_corridor_d else cfg.min_liquidity_usd))
+    )
+    min_liq_ratio_req = (
+        4.5 if is_veteran_swing else (22.0 if is_micro_scalp else (7.0 if is_corridor_d else 8.0))
+    )
     liq_ok = liq_usd >= min_liq_req and liq_mc_ratio_pct >= min_liq_ratio_req
     checks.append(
         GateCheck(
@@ -412,13 +468,11 @@ def evaluate_anti_top(
         or (pair.vol_h1 >= 12_000.0 and vol_h1_share_24h_pct >= 25.0)
     )
 
-    # 6. LIVE DEMAND VELOCITY (v5.6: Track 1 Intraday + Track 2 Veteran Swing $850K–$10M!)
-    is_aged_wakeup = (not is_veteran_swing) and age_minutes >= 720.0 and has_volume_wakeup
-    # Steady Organic Climber (seperti duk di $35K–$135K): Vol5m $4.5K–$7.9K diperbolehkan HANYA jika
-    # arus 1 jam sangat tebal (Vol1h >= $45K, Turn1h >= 0.70x, Buy 1h >= 54%, ticket >= $28/tx, >=300 tx 1h)
-    # dan tetap diverifikasi >=400 holders di Layer 1. Koin sampah tetap mati total!
+    # 6. LIVE DEMAND VELOCITY (v5.9 Tri-Track: J3 Micro-Scalp + J1 Early Micro-Cap + J2 Veteran Swing)
+    is_aged_wakeup = (not is_veteran_swing) and (not is_micro_scalp) and age_minutes >= 720.0 and has_volume_wakeup
     is_steady_organic_climber = (
         (not is_veteran_swing)
+        and (not is_micro_scalp)
         and (not is_aged_wakeup)
         and age_minutes >= 45.0
         and spot_mc <= 145_000.0
@@ -434,6 +488,10 @@ def evaluate_anti_top(
         req_vol_m5 = 2_500.0
         req_vol_h1 = 18_000.0
         req_turnover_h1 = 0.004
+    elif is_micro_scalp:
+        req_vol_m5 = 3_500.0
+        req_vol_h1 = 22_000.0
+        req_turnover_h1 = 0.65
     elif is_aged_wakeup:
         req_vol_m5 = 2_000.0
         req_vol_h1 = 12_000.0
@@ -443,7 +501,7 @@ def evaluate_anti_top(
         req_vol_h1 = 45_000.0
         req_turnover_h1 = 0.70
     elif age_minutes < 30.0 and spot_mc <= 150_000.0:
-        # v5.1 Proportional Early Volume: koin muda 6–29m di MC $25K–$150K tidak perlu menunggu volume 1 jam penuh
+        # v5.1 Proportional Early Volume: koin muda 6–29m di MC $42K–$150K tidak perlu menunggu volume 1 jam penuh
         age_scale = max(0.40, min(1.0, age_minutes / 30.0))
         req_vol_m5 = cfg.min_vol_m5_usd
         req_vol_h1 = max(22_000.0, round(cfg.min_vol_h1_usd * age_scale, 0))
@@ -453,23 +511,30 @@ def evaluate_anti_top(
         req_vol_h1 = cfg.min_vol_h1_usd
         req_turnover_h1 = cfg.min_turnover_h1_ratio
 
-    vol_m5_ok = pair.vol_m5 >= req_vol_m5 and tx_5m >= 8
+    min_tx_5m_req = 10 if is_micro_scalp else 8
+    vol_m5_ok = pair.vol_m5 >= req_vol_m5 and tx_5m >= min_tx_5m_req
     vol_h1_ok = (age_minutes < 10.0) or (
         pair.vol_h1 >= req_vol_h1 and turnover_h1_ratio >= req_turnover_h1
     )
-    # Anti-Momentum-Death: kecualikan kontraksi volume sehat saat pullback jika Vol5m >= $12K (atau >= $5K utk Veteran Swing)
+    # Anti-Momentum-Death: kecualikan kontraksi volume sehat saat pullback jika Vol5m >= $12K (J3 >= $8K, J2 >= $5K)
     effective_accel_min = 0.45 if is_veteran_swing else cfg.min_vol_m5_accel_ratio
     veteran_pullback_vol_ok = is_veteran_swing and pair.vol_m5 >= 5_000.0
+    micro_scalp_vol_ok = is_micro_scalp and pair.vol_m5 >= 8_000.0
     vol_dying = (
         (age_minutes >= 25.0)
         and (pair.vol_h1 > 0)
         and (vol_m5_accel_ratio < effective_accel_min)
         and (not is_pullback_contraction_ok)
         and (not veteran_pullback_vol_ok)
+        and (not micro_scalp_vol_ok)
     )
-    # v5.5/v5.6 Anti-PvP-Bundler Ticket Floor ($35/tx Veteran Swing, $28/tx Intraday, $22/tx Daily micro-cap)
-    min_ticket_5m_req = 35.0 if is_veteran_swing else (22.0 if is_daily_coin else 28.0)
-    min_ticket_1h_req = 28.0 if is_veteran_swing else (20.0 if is_daily_coin else 24.0)
+    # v5.5/v5.9 Anti-PvP-Bundler Ticket Floor ($35 Veteran | $28 Intraday | $25 Micro-Scalp | $22 Daily)
+    min_ticket_5m_req = (
+        35.0 if is_veteran_swing else (25.0 if is_micro_scalp else (22.0 if is_daily_coin else 28.0))
+    )
+    min_ticket_1h_req = (
+        28.0 if is_veteran_swing else (22.0 if is_micro_scalp else (20.0 if is_daily_coin else 24.0))
+    )
     wash_bot_5m = tx_5m >= 12 and avg_ticket_5m < min_ticket_5m_req
     sideways_churn = (not is_daily_coin) and turnover_h1_ratio >= 1.8 and p_h1 < 8.0
     # v5/v5.8 Extreme Wash-Churn (kasus SuperFIONA: Turn1h 38.8x tapi harga flat +23% / 5m -0.05%).
@@ -568,8 +633,9 @@ def evaluate_anti_top(
         and 44.0 <= buy_ratio_5m < 52.0
         and buy_ratio_1h >= 51.0
     )
+    m5_min_buy_req = 55.0 if is_micro_scalp else 52.0
     h6_min_buy_req = 50.0 if is_veteran_swing else 49.0
-    h1_min_buy_req = 53.0 if is_veteran_swing else 52.0
+    h1_min_buy_req = 53.0 if (is_veteran_swing or is_micro_scalp) else 52.0
     h6_sell_bleed = age_minutes >= 360.0 and tx_6h >= 20 and buy_ratio_6h < h6_min_buy_req
 
     if whale_siphon:
@@ -584,39 +650,47 @@ def evaluate_anti_top(
         siphon_detail = (
             f"DITOLAK: Distribusi multi-jam (6h buy hanya {buy_ratio_6h:.0f}% < {h6_min_buy_req:.0f}%) — rawan dead-cat bounce lalu terjun bebas."
         )
-    elif whale_absorption and not is_veteran_swing:
+    elif whale_absorption and not is_veteran_swing and not is_micro_scalp:
         siphon_ok = True
         siphon_sev = "PASS"
         siphon_detail = (
             f"Akumulasi Whale terdeteksi (5m {p_m5:+.1f}% dengan {buy_ratio_5m:.0f}% buy tx & Vol5m ${pair.vol_m5:,.0f} — order beli besar menyerap retail TP)."
         )
     else:
-        siphon_ok = buy_ratio_5m >= 52.0 and buy_ratio_1h >= h1_min_buy_req and (not is_veteran_swing or buy_ratio_6h >= 50.0)
+        siphon_ok = (
+            buy_ratio_5m >= m5_min_buy_req
+            and buy_ratio_1h >= h1_min_buy_req
+            and (not is_veteran_swing or buy_ratio_6h >= 50.0)
+        )
         siphon_sev = "PASS" if siphon_ok else ("VETO" if (buy_ratio_5m < 47.0 or buy_ratio_1h < 48.0) else "WAIT_DIP")
         siphon_detail = (
             f"Dominasi buyer bersih (5m {buy_ratio_5m:.0f}% · 1h {buy_ratio_1h:.0f}% · 6h {buy_ratio_6h:.0f}% buy)."
             if siphon_ok
-            else f"Tekanan beli belum dominan (5m {buy_ratio_5m:.0f}%, 1h {buy_ratio_1h:.0f}% < {h1_min_buy_req:.0f}%, 6h {buy_ratio_6h:.0f}%) — rawan distribusi/turun bebas."
+            else f"Tekanan beli belum dominan (5m {buy_ratio_5m:.0f}% < {m5_min_buy_req:.0f}%, 1h {buy_ratio_1h:.0f}% < {h1_min_buy_req:.0f}%, 6h {buy_ratio_6h:.0f}%) — rawan distribusi/turun bebas."
         )
 
     checks.append(
         GateCheck(
             id="buy_pressure",
             layer="ANTI_TOP",
-            label="Dominasi Buyer Net-Positive (>=52%) & Anti-Siphon",
+            label="Dominasi Buyer Net-Positive (>=52% / J3 >=55%) & Anti-Siphon",
             passed=siphon_ok,
             severity=siphon_sev,
             actual=f"5m {buy_ratio_5m:.0f}% · 1h {buy_ratio_1h:.0f}% · 6h {buy_ratio_6h:.0f}% buy",
             threshold=(
-                "Veteran Swing: 5m>=52% & 1h>=53% & 6h>=50%"
-                if is_veteran_swing
-                else "5m>=52% & 1h>=52% (atau Whale Absorption +3%), 6h>=49%"
+                "Micro-Scalp: 5m>=55% & 1h>=53% (nol pisau jatuh)"
+                if is_micro_scalp
+                else (
+                    "Veteran Swing: 5m>=52% & 1h>=53% & 6h>=50%"
+                    if is_veteran_swing
+                    else "5m>=52% & 1h>=52% (atau Whale Absorption +3%), 6h>=49%"
+                )
             ),
             detail=siphon_detail,
         )
     )
 
-    # 7b. Paid-Boost Exit-Liquidity Trap Guard (v5.6: Track 1 tetap anti-boost; Track 2 Veteran >=7hri LP>=$80K diizinkan boost komunitas!)
+    # 7b. Paid-Boost Exit-Liquidity Trap Guard (J3 Micro-Scalp WAJIB 100% Non-Boosted!)
     from .config import ORGANIC_FEED_SOURCES
 
     organic_feeds_cnt = sum(1 for s in pair.feed_sources if s in ORGANIC_FEED_SOURCES)
@@ -627,12 +701,15 @@ def evaluate_anti_top(
         and buy_ratio_1h >= 53.0
         and buy_ratio_6h >= 50.0
     )
-    boost_override_ok = veteran_community_boost_ok or (
-        organic_feeds_cnt >= 2
-        and pair.pool_count >= 2
-        and pair.vol_m5 >= 25_000.0
-        and buy_ratio_5m >= 55.0
-        and p_m5 >= 2.0
+    boost_override_ok = (not is_micro_scalp) and (
+        veteran_community_boost_ok
+        or (
+            organic_feeds_cnt >= 2
+            and pair.pool_count >= 2
+            and pair.vol_m5 >= 25_000.0
+            and buy_ratio_5m >= 55.0
+            and p_m5 >= 2.0
+        )
     )
     paid_boost_ok = (not pair.is_boosted) or boost_override_ok
     checks.append(
@@ -776,6 +853,7 @@ def evaluate_anti_top(
         is_hyper_viral_fasttrack=is_hyper_viral_fasttrack,
         is_steady_organic_climber=is_steady_organic_climber,
         has_community_presence=has_community_presence,
+        is_micro_scalp=is_micro_scalp,
         is_veteran_swing=is_veteran_swing,
         signal_track=signal_track,
     )

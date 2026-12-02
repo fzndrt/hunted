@@ -57,18 +57,19 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
     alert_diagnostics: list[dict] = []
 
     async with httpx.AsyncClient(
-        headers={"User-Agent": "CorridorDeskVercel/5.8"},
+        headers={"User-Agent": "CorridorDeskVercel/5.9"},
         follow_redirects=False,
     ) as client:
         # 1. Tarik Watchlist Auto-Rescan (koin lolos L1 Security yang sempat WAIT_DIP 2 jam terakhir)
         watchlist_mints = await store.list_watchlist_mints(limit=15)
 
-        # 2. Jalankan siklus pemindaian Dual-Track (Jalur 1 Early Micro-Cap + Jalur 2 Veteran Swing)
+        # 2. Jalankan siklus pemindaian Tri-Track (Jalur 3 Micro-Scalp + Jalur 1 Micro-Cap + Jalur 2 Veteran Swing)
         results, feed_notes = await run_scan_cycle(
             client, cfg, max_stage2=12, watchlist_mints=watchlist_mints
         )
         ready = [r for r in results if r.verdict == "ENTRY_READY"]
         watch = [r for r in results if r.verdict == "WATCH_PULLBACK"]
+        micro_ready = [r for r in ready if r.signal_track == "MICRO_SCALP"]
         early_ready = [r for r in ready if r.signal_track == "EARLY_MICROCAP"]
         veteran_ready = [r for r in ready if r.signal_track == "VETERAN_SWING"]
 
@@ -78,7 +79,11 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
                 await store.add_watchlist_mint(w.pair.mint, ttl_minutes=120)
 
         for audit in ready:
-            alert_kind = "VETERAN_SWING" if audit.signal_track == "VETERAN_SWING" else "ENTRY_READY"
+            alert_kind = (
+                "VETERAN_SWING"
+                if audit.signal_track == "VETERAN_SWING"
+                else ("MICRO_SCALP" if audit.signal_track == "MICRO_SCALP" else "ENTRY_READY")
+            )
             target_chat = tg.target_chat_for_audit(audit)
             if not tg.enabled:
                 alert_diagnostics.append(
@@ -150,13 +155,14 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
 
     return {
         "ok": True,
-        "engine_version": "5.8",
+        "engine_version": "5.9",
         "storage_mode": getattr(store, "mode", "sqlite"),
         "telegram_enabled": tg.enabled,
         "telegram_last_error": tg.last_error or None,
         "watchlist_rescanned": len(watchlist_mints),
         "audited": len(results),
         "entry_ready": len(ready),
+        "micro_scalp_ready": len(micro_ready),
         "early_microcap_ready": len(early_ready),
         "veteran_swing_ready": len(veteran_ready),
         "watch_pullback": len(watch),
@@ -172,6 +178,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
                 "mint": r.pair.mint,
                 "score": r.total_score,
                 "signal_track": r.signal_track,
+                "micro_scalp": r.anti_top.is_micro_scalp,
                 "sleeper_revival": r.anti_top.is_sleeper_revival,
                 "hyper_viral_fasttrack": r.anti_top.is_hyper_viral_fasttrack,
                 "steady_climber": r.anti_top.is_steady_organic_climber,

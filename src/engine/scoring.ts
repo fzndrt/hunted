@@ -36,10 +36,11 @@ export function computeScoreAndVerdict(
   const em = execution.metrics;
 
   const isVet = Boolean(m.isVeteranSwing);
+  const isMicro = Boolean(m.isMicroScalp) || antiTop.corridor?.id === 'M_MICRO_SCALP';
   // Pillar 1: Early Entry Headroom (0–25)
   const headroomPts = clamp((m.netHeadroomPct / 45) * 18, 0, 18);
   const earlyMcBonus =
-    antiTop.corridor?.id === 'A_PRE_100K'
+    antiTop.corridor?.id === 'M_MICRO_SCALP' || antiTop.corridor?.id === 'A_PRE_100K'
       ? 7
       : antiTop.corridor?.id === 'B_POST_100K' || antiTop.corridor?.id === 'E_VETERAN_SWING'
       ? 5
@@ -90,7 +91,9 @@ export function computeScoreAndVerdict(
       : density > 0 && density <= 280
       ? 1
       : 0;
-    const holderPts = clamp((sm.totalHolders / 800) * 4, 0, 4);
+    const holderPts = isMicro
+      ? clamp((sm.totalHolders / 250) * 4, 0, 4)
+      : clamp((sm.totalHolders / 800) * 4, 0, 4);
     p3 = Math.round(clamp(devPts + distPts + densityPts + holderPts, 0, 20));
   }
 
@@ -173,10 +176,17 @@ export function computeScoreAndVerdict(
     let stopPct = antiTop.corridor?.defaultStopLossPct ?? 15;
     let tp1Pct = antiTop.corridor?.tp1GainPct ?? 40;
     let tp2Pct = antiTop.corridor?.tp2GainPct ?? 95;
+    let tp2McOverride: number | null = null;
     if (isVet) {
       stopPct = 10;
       tp1Pct = 18;
       tp2Pct = 35;
+    } else if (isMicro) {
+      stopPct = 18;
+      tp1Pct = 45;
+      const targetTp2Mc = Math.min(72_000, Math.max(70_000, baseEntryMc * 1.8));
+      tp2Pct = Number(Math.max(65, Math.min(260, (targetTp2Mc / baseEntryMc - 1) * 100)).toFixed(1));
+      tp2McOverride = targetTp2Mc;
     } else if (m.isSleeperRevival) {
       if (antiTop.corridor?.id === 'A_PRE_100K') {
         stopPct = 15;
@@ -193,11 +203,16 @@ export function computeScoreAndVerdict(
       }
     }
     const maxSafeEntryMc = antiTop.corridor
-      ? Math.round(Math.min(antiTop.corridor.maxMc, baseEntryMc * (isVet ? 1.04 : 1.05)))
+      ? Math.round(
+          Math.min(
+            isMicro ? 44_000 : antiTop.corridor.maxMc,
+            baseEntryMc * (isVet ? 1.04 : isMicro ? 1.06 : 1.05)
+          )
+        )
       : Math.round(m.spotMc * 0.88);
     const hardStopMc = Math.round(baseEntryMc * (1 - stopPct / 100));
     const tp1Mc = Math.round(baseEntryMc * (1 + tp1Pct / 100));
-    const tp2Mc = Math.round(baseEntryMc * (1 + tp2Pct / 100));
+    const tp2Mc = Math.round(tp2McOverride ?? baseEntryMc * (1 + tp2Pct / 100));
 
     tradePlan = {
       maxSafeEntryMc,
@@ -267,6 +282,8 @@ export function computeScoreAndVerdict(
     verdict: 'ENTRY_READY',
     verdictHeadline: isVet
       ? `[JALUR 2 · VETERAN SWING] Keluar-masuk cepat · TP1 +${tradePlan?.tp1Pct ?? 18}% / TP2 +${tradePlan?.tp2Pct ?? 35}% · SL -${tradePlan?.hardStopPct ?? 10}%`
+      : isMicro
+      ? `[JALUR 3 · MICRO-SCALP $20K–$42K → TP $70K] Jupiter verified · TP1 +${tradePlan?.tp1Pct ?? 45}% / TP2 $${Math.round(tradePlan?.tp2Mc ?? 70_000).toLocaleString()} · SL -${tradePlan?.hardStopPct ?? 18}%`
       : m.isSleeperRevival
       ? `[JALUR 1 · SLEEPER REVIVAL] Vol Wake x${m.volWake5mRatio.toFixed(1)} · Target TP1 +${tradePlan?.tp1Pct ?? 30}% / TP2 +${tradePlan?.tp2Pct ?? 65}%`
       : `[JALUR 1 · EARLY MICRO-CAP] ${antiTop.corridor?.label ?? 'Early Corridor'} · Net headroom +${m.netHeadroomPct.toFixed(1)}%`,

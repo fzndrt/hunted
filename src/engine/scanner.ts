@@ -168,7 +168,7 @@ async function fetchJupiterTokenV2Fallback(
   const graduatedLpVerified =
     Boolean(graduatedPool) &&
     VERIFIED_LOCK_LAUNCHPADS.has(launchpad) &&
-    pairLiq >= 10_000 &&
+    pairLiq >= 8_500 &&
     (!pairAddr || pairAddr === graduatedPool || ['pumpswap', 'meteora', 'raydium'].includes(pairDex));
 
   const normScore =
@@ -327,7 +327,13 @@ export async function auditSinglePair(
     evaluateExecutionLayer(mint, cfg),
   ]);
 
-  const security = evaluateSecurityLayer(pair, rugData, minHolders, Boolean(antiTop.metrics.isVeteranSwing));
+  const security = evaluateSecurityLayer(
+    pair,
+    rugData,
+    minHolders,
+    Boolean(antiTop.metrics.isVeteranSwing),
+    Boolean(antiTop.metrics.isMicroScalp)
+  );
   const { verdict, verdictHeadline, totalScore, pillars, tradePlan } = computeScoreAndVerdict(
     security,
     antiTop,
@@ -632,21 +638,28 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     const liq = Number(best.liquidity?.usd) || 0;
     const quoteMint = String(best.quoteToken?.address ?? '').trim();
 
-    // Must have verified hard quote, basic liquidity, and sit in early-to-viral-base range ($18K–$900K)
+    // Must have verified hard quote, basic liquidity, and sit in J3 Micro-Scalp / J1 Early / J2 Veteran range
     if (!VERIFIED_HARD_QUOTE_MINTS[quoteMint]) continue;
     const volH1 = Number(best.volume?.h1) || 0;
     const createdAt = Number(best.pairCreatedAt) || 0;
     const ageMin = createdAt > 0 ? Math.max(1, (Date.now() - createdAt) / 60_000) : 60;
-    const inBasicRange = mc >= 18_000 && mc <= 450_000 && liq >= 7_500;
+    const dexLower = String(best.dexId ?? '').trim().toLowerCase();
+    const inMicroScalp =
+      mc >= 19_500 &&
+      mc <= 43_000 &&
+      liq >= 8_500 &&
+      liq / Math.max(1, mc) >= 0.22 &&
+      !BONDING_CURVE_DEX_IDS.has(dexLower);
+    const inBasicRange = mc > 42_000 && mc <= 450_000 && liq >= 10_000;
     const inViralBaseD = mc > 450_000 && mc <= 900_000 && volH1 >= 220_000 && liq >= 38_000;
     const inVeteranSwing =
       mc >= 850_000 && mc <= 10_000_000 && ageMin >= 10_080 && liq >= 80_000 && volH1 >= 18_000;
-    if (!inBasicRange && !inViralBaseD && !inVeteranSwing) continue;
+    if (!inMicroScalp && !inBasicRange && !inViralBaseD && !inVeteranSwing) continue;
 
     const s1 = evaluateAntiTopLayer(best, cfg);
-    // Prioritize Sleeper Revival + tokens that pass AntiTop or are clean pullback-watch candidates
+    // Prioritize Micro-Scalp / Sleeper Revival / tokens that pass AntiTop or are clean pullback-watch candidates
     const priority = s1.passed
-      ? s1.metrics.isSleeperRevival
+      ? s1.metrics.isMicroScalp || s1.metrics.isSleeperRevival
         ? 4
         : 3
       : s1.isPullbackWatch

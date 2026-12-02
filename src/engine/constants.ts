@@ -59,9 +59,24 @@ export const DEFAULT_SCAN_CONFIG: ScanConfig = {
  */
 export const ENTRY_CORRIDORS: CorridorDefinition[] = [
   {
+    id: 'M_MICRO_SCALP',
+    label: 'Jalur 3 · Micro-Scalp Post-Migration ($20K–$42K → TP $70K)',
+    minMc: 20_000,
+    maxMc: 42_000,
+    nextWallMc: 72_000,
+    minLiqUsd: 8_500,
+    minLiqMcRatioPct: 22.0,
+    minTx24h: 45,
+    minAvgTicketM5Usd: 25.0,
+    minHolders: 180,
+    defaultStopLossPct: 18,
+    tp1GainPct: 45,
+    tp2GainPct: 90,
+  },
+  {
     id: 'A_PRE_100K',
-    label: 'Corridor A · Early Post-Migration ($25K–$92K)',
-    minMc: 25_000,
+    label: 'Corridor A · Early Post-Migration ($42K–$92K)',
+    minMc: 42_000.01,
     maxMc: 92_000,
     nextWallMc: 125_000,
     minLiqUsd: 12_000,

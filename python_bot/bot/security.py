@@ -268,7 +268,7 @@ def build_fallback_security_report(
     graduated_lp_verified = bool(
         graduated_pool
         and launchpad in VERIFIED_PERMANENT_LOCK_LAUNCHPADS
-        and pair_liq >= 10_000.0
+        and pair_liq >= 8_500.0
         and (
             not pair_addr
             or pair_addr == graduated_pool
@@ -430,6 +430,7 @@ def evaluate_security(
     require_hyper_viral_holders: bool = False,
     require_steady_climber_holders: bool = False,
     require_veteran_swing: bool = False,
+    require_micro_scalp: bool = False,
 ) -> SecurityResult:
     checks: list[GateCheck] = []
 
@@ -610,7 +611,7 @@ def evaluate_security(
                 dev_pct = max(dev_pct, pct)
         non_protocol_holders.append(pct)
 
-    max_dev_allowed = 1.0 if require_veteran_swing else 2.5
+    max_dev_allowed = 1.0 if require_veteran_swing else (2.0 if require_micro_scalp else 2.5)
     dev_ok = dev_pct <= max_dev_allowed
     checks.append(
         GateCheck(
@@ -674,11 +675,14 @@ def evaluate_security(
         age_min = 60.0
     holders_per_min = round(total_holders / age_min, 2) if total_holders > 0 else 0.0
 
-    # 8. Minimum Organic Holder Depth & Holder Density Ratio (v5.6: Track 1 Intraday + Track 2 Veteran Swing!)
+    # 8. Minimum Organic Holder Depth & Holder Density Ratio (v5.9 Tri-Track: J3 Micro-Scalp + J1 Intraday + J2 Veteran)
     is_daily_token = age_min >= 20.0 * 60.0
     if require_veteran_swing:
         min_holders_req = 2_500
         max_mc_per_holder = 650.0
+    elif require_micro_scalp:
+        min_holders_req = 180
+        max_mc_per_holder = 200.0
     elif pair.market_cap >= 390_000.0:
         min_holders_req = 1_800
         max_mc_per_holder = 280.0 if is_daily_token else 240.0
@@ -729,10 +733,18 @@ def evaluate_security(
             )
         ):
             toxic_risk_names.append(str(r.get("name", "risk")))
-    max_rc_allowed = 5 if require_veteran_swing else 35
+    max_rc_allowed = 5 if require_veteran_swing else (15 if require_micro_scalp else 35)
     bad_rc_score = rc_score is not None and rc_score > max_rc_allowed
     veteran_zero_risk_ok = (not require_veteran_swing) or (warn_or_danger_risks_early == 0)
-    rugcheck_integrity_ok = (len(toxic_risk_names) == 0) and (not bad_rc_score) and veteran_zero_risk_ok
+    micro_zero_danger_ok = (not require_micro_scalp) or (
+        sum(1 for r in risks if str(r.get("level", "")).lower() in {"danger", "error", "critical"}) == 0
+    )
+    rugcheck_integrity_ok = (
+        (len(toxic_risk_names) == 0)
+        and (not bad_rc_score)
+        and veteran_zero_risk_ok
+        and micro_zero_danger_ok
+    )
 
     is_fallback_audit = str(rugcheck_report.get("_audit_source") or "") == "jupiter_fallback"
     checks.append(
@@ -768,7 +780,7 @@ def evaluate_security(
         and (rc_score is None or rc_score <= 5)
     )
     holders_ok = (
-        ((total_holders == 0) and not require_hyper_viral_holders and not require_veteran_swing)
+        ((total_holders == 0) and not require_hyper_viral_holders and not require_veteran_swing and not require_micro_scalp)
         or (total_holders >= min_holders_req and fasttrack_clean_ok and holder_density_ok)
     )
     checks.append(

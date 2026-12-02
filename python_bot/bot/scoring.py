@@ -37,10 +37,19 @@ def build_trade_plan(
         ENTRY_CORRIDORS[0],
     )
     base_mc = max(anti_top.projected_entry_mc, anti_top.spot_mc, 1.0)
+    tp2_mc_override: Optional[float] = None
     if anti_top.is_veteran_swing:
         # Jalur 2 (Veteran Swing): keluar-masuk disiplin puluhan persen (SL -10%, TP1 +18%, TP2 +35%)
         max_safe_entry_mc = min(corridor.max_mc, base_mc * 1.04)
         sl_pct, tp1_pct, tp2_pct = 10.0, 18.0, 35.0
+    elif anti_top.is_micro_scalp or corridor.corridor_id == "CORRIDOR_M_MICRO_SCALP":
+        # Jalur 3 (Micro-Scalp $20K–$42K → TP $70K): ambil modal di +45%, keluar bersih di $70K–$72K sebelum tembok dump $100K!
+        max_safe_entry_mc = min(44_000.0, base_mc * 1.06)
+        sl_pct = 18.0
+        tp1_pct = 45.0
+        target_tp2_mc = min(72_000.0, max(70_000.0, base_mc * 1.80))
+        tp2_pct = round(max(65.0, min(260.0, ((target_tp2_mc / base_mc) - 1.0) * 100.0)), 1)
+        tp2_mc_override = target_tp2_mc
     else:
         max_safe_entry_mc = min(corridor.max_mc, base_mc * 1.08)
         is_daily_breakout = (
@@ -67,7 +76,7 @@ def build_trade_plan(
         hard_stop_pct=sl_pct,
         tp1_mc=round(base_mc * (1.0 + tp1_pct / 100.0), 2),
         tp1_pct=tp1_pct,
-        tp2_mc=round(base_mc * (1.0 + tp2_pct / 100.0), 2),
+        tp2_mc=round(tp2_mc_override if tp2_mc_override is not None else base_mc * (1.0 + tp2_pct / 100.0), 2),
         tp2_pct=tp2_pct,
         risk_reward_to_tp1=round(tp1_pct / sl_pct, 2),
         risk_reward_to_tp2=round(tp2_pct / sl_pct, 2),
@@ -106,7 +115,12 @@ def score_and_finalize(
             p1 += 3
         elif 0.0 < security.mc_per_holder_usd <= 280.0:
             p1 += 1
-        if security.total_holders >= 1_000 or security.holders_per_min >= 8.0:
+        if anti_top.is_micro_scalp:
+            if security.total_holders >= 250 or security.holders_per_min >= 4.0:
+                p1 += 4
+            elif security.total_holders >= 180:
+                p1 += 3
+        elif security.total_holders >= 1_000 or security.holders_per_min >= 8.0:
             p1 += 4
         elif security.total_holders >= 400 or security.holders_per_min >= 3.0:
             p1 += 3
@@ -116,9 +130,9 @@ def score_and_finalize(
         p1 = sum(2 for c in security.checks if c.passed)
         p1 = min(p1, 10)
 
-    # Pilar 2: Posisi Entry (Corridor A–E) & Headroom (20 poin)
+    # Pilar 2: Posisi Entry (Corridor M, A–E) & Headroom (20 poin)
     p2 = 0
-    if anti_top.corridor_id == "CORRIDOR_A_EARLY":
+    if anti_top.corridor_id in {"CORRIDOR_M_MICRO_SCALP", "CORRIDOR_A_EARLY"}:
         p2 += 11
     elif anti_top.corridor_id in {"CORRIDOR_B_POST100K", "CORRIDOR_E_VETERAN_SWING"}:
         p2 += 10
@@ -179,6 +193,8 @@ def score_and_finalize(
             p3 += 6
         elif anti_top.avg_ticket_5m_usd >= 32.0 or anti_top.avg_ticket_1h_usd >= 32.0:
             p3 += 4
+        elif anti_top.is_micro_scalp and (anti_top.avg_ticket_5m_usd >= 25.0 or anti_top.avg_ticket_1h_usd >= 22.0):
+            p3 += 3
         elif anti_top.avg_ticket_5m_usd >= 22.0 or anti_top.avg_ticket_1h_usd >= 22.0:
             p3 += 2
 
@@ -300,6 +316,13 @@ def score_and_finalize(
             headline = (
                 f"[JALUR 2 · VETERAN SWING] ({total_score}/100 · Usia {age_days:.0f} hari · {regime_tag}) — "
                 f"Keluar-masuk cepat TP1 +{trade_plan.tp1_pct:.0f}% / TP2 +{trade_plan.tp2_pct:.0f}%, SL -{trade_plan.hard_stop_pct:.0f}%."
+            )
+        elif anti_top.is_micro_scalp:
+            regime_tag = structure.regime if structure else "MICRO_RECLAIM"
+            headline = (
+                f"[JALUR 3 · MICRO-SCALP $20K–$42K → TP $70K] ({total_score}/100 · {regime_tag}) — "
+                f"Jupiter terverifikasi · TP1 ${trade_plan.tp1_mc:,.0f} (+{trade_plan.tp1_pct:.0f}%) / "
+                f"TP2 ${trade_plan.tp2_mc:,.0f} (+{trade_plan.tp2_pct:.0f}%), SL -{trade_plan.hard_stop_pct:.0f}%."
             )
         elif structure is not None and structure.regime == "BULLISH_CONSOLIDATION_BREAKOUT":
             age_days = anti_top.age_minutes / 1440.0

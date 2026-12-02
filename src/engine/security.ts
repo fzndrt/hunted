@@ -92,7 +92,8 @@ export function evaluateSecurityLayer(
   pair: DexPairLike,
   rug: RugCheckReportLike | null,
   minHoldersRequired: number,
-  isVeteranSwing = false
+  isVeteranSwing = false,
+  isMicroScalp = false
 ): SecurityAuditResult {
   const checks: GateCheck[] = [];
   const vetoReasons: string[] = [];
@@ -245,7 +246,7 @@ export function evaluateSecurityLayer(
   const supplyRaw = asNum(rug.token?.supply, 0);
   const creatorBalRaw = asNum(rug.creatorBalance, 0);
   const creatorBalancePct = supplyRaw > 0 ? (creatorBalRaw / supplyRaw) * 100 : 0;
-  const maxCreatorPct = isVeteranSwing ? 1.0 : 2.5;
+  const maxCreatorPct = isVeteranSwing ? 1.0 : isMicroScalp ? 2.0 : 2.5;
   const creatorOk = creatorBalancePct <= maxCreatorPct;
 
   checks.push({
@@ -431,8 +432,20 @@ export function evaluateSecurityLayer(
   const spotMcVal = asNum(pair.marketCap) || asNum(pair.fdv);
   const mcPerHolderUsd = totalHolders > 0 && spotMcVal > 0 ? Number((spotMcVal / totalHolders).toFixed(1)) : 0;
   const isDailyToken = ageMin >= 20 * 60;
-  const maxMcPerHolder = isVeteranSwing ? 650 : isDailyToken ? 280 : spotMcVal >= 110_000 ? 240 : 260;
-  const effectiveMinHolders = isVeteranSwing ? Math.max(2_500, minHoldersRequired) : minHoldersRequired;
+  const maxMcPerHolder = isVeteranSwing
+    ? 650
+    : isMicroScalp
+    ? 200
+    : isDailyToken
+    ? 280
+    : spotMcVal >= 110_000
+    ? 240
+    : 260;
+  const effectiveMinHolders = isVeteranSwing
+    ? Math.max(2_500, minHoldersRequired)
+    : isMicroScalp
+    ? Math.max(180, minHoldersRequired)
+    : minHoldersRequired;
   const holderDensityOk = totalHolders === 0 || mcPerHolderUsd <= maxMcPerHolder;
 
   const toxicRisks = Array.isArray(rug.risks)
@@ -451,10 +464,14 @@ export function evaluateSecurityLayer(
         })
         .map((r) => String(r?.name ?? 'risk'))
     : [];
-  const maxRcScore = isVeteranSwing ? 5 : 35;
+  const dangerRisksCount = Array.isArray(rug.risks)
+    ? rug.risks.filter((r) => ['danger', 'error', 'critical'].includes(String(r?.level ?? '').toLowerCase())).length
+    : 0;
+  const maxRcScore = isVeteranSwing ? 5 : isMicroScalp ? 15 : 35;
   const badRcScore = rugScoreVal !== null && rugScoreVal > maxRcScore;
   const veteranRisksFail = isVeteranSwing && warnOrDangerRisks > 0;
-  const rugIntegrityOk = toxicRisks.length === 0 && !badRcScore && !veteranRisksFail;
+  const microDangerFail = isMicroScalp && dangerRisksCount > 0;
+  const rugIntegrityOk = toxicRisks.length === 0 && !badRcScore && !veteranRisksFail && !microDangerFail;
 
   checks.push({
     id: 'rugcheck_integrity',
@@ -464,9 +481,11 @@ export function evaluateSecurityLayer(
     severity: 'HARD_VETO',
     actual: rugIntegrityOk
       ? `Score ${rugScoreVal ?? 'N/A'} · Bersih`
-      : `Score ${rugScoreVal ?? 'N/A'} · ${toxicRisks.join(', ') || (veteranRisksFail ? `${warnOrDangerRisks} risk` : `Skor > ${maxRcScore}`)}`,
+      : `Score ${rugScoreVal ?? 'N/A'} · ${toxicRisks.join(', ') || (veteranRisksFail ? `${warnOrDangerRisks} risk` : microDangerFail ? `${dangerRisksCount} danger` : `Skor > ${maxRcScore}`)}`,
     threshold: isVeteranSwing
       ? 'Veteran Swing: RC Score <= 5 & 0 warning/danger risks'
+      : isMicroScalp
+      ? 'Micro-Scalp: RC Score <= 15 & 0 danger risks'
       : 'RC Score <= 35 & bebas High Holder Correlation / Copycat / Hollow MC',
     detail: rugIntegrityOk
       ? 'Skor RugCheck sehat tanpa sinyal korelasi dompet bundler/cabal.'
@@ -483,7 +502,9 @@ export function evaluateSecurityLayer(
       (totalHolders >= 500 && pureHolders.length >= 5 && top10PurePct < 3.5));
   const isCabalConcentrated =
     top10PurePct > top10Ceiling || maxSinglePurePct > maxSingleAllowed || insiderHoldersCount >= 3;
-  const holdersEnough = totalHolders === 0 || (totalHolders >= effectiveMinHolders && holderDensityOk);
+  const holdersEnough =
+    (totalHolders === 0 && !isMicroScalp && !isVeteranSwing) ||
+    (totalHolders >= effectiveMinHolders && holderDensityOk);
 
   // Detect identical twin-wallet split clusters (>= 4 wallets within 0.015% of each other)
   let maxTwinCluster = 1;
