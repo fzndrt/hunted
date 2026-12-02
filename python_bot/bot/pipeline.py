@@ -101,6 +101,7 @@ async def audit_pair(
         require_steady_climber_holders=anti_top.is_steady_organic_climber,
         require_veteran_swing=anti_top.is_veteran_swing,
         require_micro_scalp=anti_top.is_micro_scalp,
+        require_fresh_grad=anti_top.is_fresh_grad_ignition,
     )
 
     # Layer 2B: Verifikasi Struktur Candle OHLCV asli (Anti-Pucuk Blow-Off & Klasifikasi Konsolidasi Harian)
@@ -199,8 +200,8 @@ async def run_scan_cycle(
 
     from .feeds import BONDING_CURVE_DEX_IDS
 
-    # Jalur 3 (Micro-Scalp Post-Migration $20K–$42K → TP $70K):
-    # Diurutkan berdasarkan VELOCITY RELATIF (Vol5m/MC & Vol1h/MC) agar koin $20K–$40K tidak kalah antrean dari koin $200K!
+    # Jalur 4 (Fresh-Grad Ignition 2–9m) & Jalur 3 (Micro-Scalp >=10m, $20K–$42K → TP $70K):
+    # Fresh-Grad (Vol5m >= $15K, usia 2–9m) diprioritaskan paling depan agar koin seperti $Jiew langsung diaudit sebelum lari ke $55K+!
     micro_scalp_pool = [
         p
         for p in candidates
@@ -216,6 +217,7 @@ async def run_scan_cycle(
     ]
     micro_scalp_pool.sort(
         key=lambda p: (
+            1 if (2.0 <= _age_min(p) < cfg.min_pair_age_minutes and p.vol_m5 >= 15_000.0) else 0,
             1 if "watchlist_rescan" in p.feed_sources else 0,
             1 if (p.has_socials or p.has_website) else 0,
             round(p.vol_m5 / max(1.0, p.market_cap), 3),
@@ -269,7 +271,7 @@ async def run_scan_cycle(
     intraday_pool.sort(key=_candidate_rank, reverse=True)
 
     effective_limit = min(max_stage2, 12) if cfg.is_vercel else max_stage2
-    micro_slots = min(len(micro_scalp_pool), 3)
+    micro_slots = min(len(micro_scalp_pool), 4)
     veteran_slots = min(len(veteran_swing_pool), 3)
     daily_slots = min(len(daily_pool), 2)
     intraday_slots = max(0, effective_limit - micro_slots - daily_slots - veteran_slots)

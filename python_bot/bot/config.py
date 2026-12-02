@@ -60,6 +60,8 @@ ALLOWED_EXTERNAL_HOSTS: frozenset[str] = frozenset(
 ORGANIC_FEED_SOURCES: frozenset[str] = frozenset(
     {
         "watchlist_rescan",
+        "jup_organic_5m",
+        "jup_trending_5m",
         "gecko_trending_5m",
         "gecko_trending_5m_p2",
         "gecko_trending_1h",
@@ -182,6 +184,7 @@ def _env_bool(key: str, default: bool) -> bool:
 class BotConfig:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    telegram_fresh_grad_chat_id: str = ""
     telegram_micro_chat_id: str = ""
     telegram_swing_chat_id: str = ""
     telegram_webhook_secret: str = ""
@@ -242,6 +245,7 @@ class BotConfig:
         return cls(
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
+            telegram_fresh_grad_chat_id=os.getenv("TELEGRAM_FRESH_GRAD_CHAT_ID", "").strip(),
             telegram_micro_chat_id=os.getenv("TELEGRAM_MICRO_CHAT_ID", "").strip(),
             telegram_swing_chat_id=os.getenv("TELEGRAM_SWING_CHAT_ID", "").strip(),
             telegram_webhook_secret=os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip(),

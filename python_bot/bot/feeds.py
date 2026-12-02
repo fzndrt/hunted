@@ -403,6 +403,8 @@ async def discover_solana_candidates(
         "dex_raydium": "https://api.dexscreener.com/latest/dex/search?q=raydium",
         "dex_community_takeovers": "https://api.dexscreener.com/community-takeovers/latest/v1",
         "dex_token_profiles": "https://api.dexscreener.com/token-profiles/latest/v1",
+        "jup_organic_5m": "https://lite-api.jup.ag/tokens/v2/toporganicscore/5m?limit=50",
+        "jup_trending_5m": "https://lite-api.jup.ag/tokens/v2/toptrending/5m?limit=50",
     }
 
     dex_keys = list(dex_urls.keys())
@@ -461,10 +463,23 @@ async def discover_solana_candidates(
                     sol_seen += 1
                     if sol_seen >= 20:
                         break
+        elif key in {"jup_organic_5m", "jup_trending_5m"} and isinstance(payload, list):
+            jup_added = 0
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                mc_val = _safe_float(item.get("mcap"))
+                liq_val = _safe_float(item.get("liquidity"))
+                is_grad = bool(item.get("graduatedPool")) or liq_val >= 8_000.0
+                if is_grad and 18_000.0 <= mc_val <= 10_000_000.0:
+                    add_mint(str(item.get("id") or ""), key)
+                    jup_added += 1
+                    if jup_added >= 25:
+                        break
         after = sum(1 for s in sources_map.values() if key in s)
         notes.append(f"{key}:{after - before}")
 
-    # Prioritaskan Watchlist Rescan + multi-feed ORGANIK + profil/CTO baru agar koin awal seperti VAULT tidak terbuang oleh kuota Gecko p2!
+    # Prioritaskan Watchlist Rescan + multi-feed ORGANIK + Jupiter 5m organik/trending + profil/CTO baru
     def _mint_priority(m: str) -> tuple[int, int, int]:
         srcs = sources_map[m]
         wl_bonus = 1 if "watchlist_rescan" in srcs else 0
@@ -472,7 +487,9 @@ async def discover_solana_candidates(
         primary_early_bonus = (
             1
             if (
-                "gecko_trending_5m" in srcs
+                "jup_organic_5m" in srcs
+                or "jup_trending_5m" in srcs
+                or "gecko_trending_5m" in srcs
                 or "gecko_trending_1h" in srcs
                 or "dex_token_profiles" in srcs
                 or "dex_community_takeovers" in srcs

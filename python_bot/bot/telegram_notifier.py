@@ -217,10 +217,63 @@ def format_micro_scalp_alert(audit: AuditResult) -> str:
     return "\n".join(lines)
 
 
+def format_fresh_grad_alert(audit: AuditResult) -> str:
+    """Format Alert JALUR 4 — Fresh-Grad Ignition ($20K–$42K · Usia 2–9m Pasca-Lulus DEX → Nafas ke $60K–$72K)."""
+    p = audit.pair
+    at = audit.anti_top
+    ex = audit.execution
+    sec = audit.security
+    st = audit.structure
+    plan = audit.trade_plan
+
+    turn5m = (p.vol_m5 / at.spot_mc) if at.spot_mc > 0 else 0.0
+    chart_detail = (
+        f"{_esc(st.regime)} · VWAP <b>{st.vwap_deviation_pct:+.1f}%</b> · Wick <code>{st.upper_wick_pct:.0f}%</code>"
+        if st is not None and st.ohlcv_verified
+        else f"Dorongan 5m <b>{at.p_m5:+.1f}%</b> · Turn5m <b>{turn5m:.2f}x MC</b>"
+    )
+    lp_lock_txt = f"{sec.lp_locked_pct:.0f}% Lock" if sec.lp_locked_pct is not None else "LP Locked"
+
+    lines = [
+        f"🟠 <b>[JALUR 4 · FRESH-GRAD IGNITION $20K–$42K → TP $70K] — ${_esc(p.symbol)}</b> (Skor <b>{audit.total_score}/100</b>)",
+        "🚀 <b>BARU LULUS DEX (2–9 MENIT) · NAFAS KUAT KE $60K+</b> — <i>Tangkap sebelum lari ke $55K–$100K, bebas honeypot &amp; siap di Jupiter!</i>",
+        f"Nama: {_esc(p.name)} | DEX: <code>{_esc(p.dex_id)}</code> | Quote: <b>{_esc(sec.hard_quote_symbol)}</b> | Usia Pool: <b>{at.age_minutes:.0f} menit</b>",
+        f"Mint: <code>{_esc(p.mint)}</code>",
+        "",
+        "<b>🔥 4 Bukti Nafas ke $60K+ &amp; Anti-Rugpull (Jalur 4):</b>",
+        f"1. Ledakan Awal Organik: Vol5m <b>${p.vol_m5:,.0f}</b> (<b>{turn5m:.2f}x MC</b> · ${at.avg_ticket_5m_usd:.0f}/tx) · Buy 5m/1h <code>{at.buy_ratio_5m_pct:.0f}%/{at.buy_ratio_1h_pct:.0f}%</code>",
+        f"2. Keamanan Super Ketat: <b>{lp_lock_txt}</b> · LP <b>${at.liq_usd:,.0f}</b> ({at.liq_mc_ratio_pct:.0f}% MC) · Dev <code>{sec.dev_pct}%</code> · RC <code>{sec.rugcheck_score}</code> · <b>0 Boost</b>",
+        f"3. Holder Awal Padat: <b>{sec.total_holders:,} dompet</b> (<b>${sec.mc_per_holder_usd:,.0f}/H</b>) · Top1 <code>{sec.top1_pct}%</code> · Top10 <code>{sec.top10_pct}%</code>",
+        f"4. Struktur &amp; Jupiter Test: {chart_detail} | 0.1S <code>-{ex.round_trip_loss_01_sol_pct}%</code> · 1.0S <code>-{ex.depth_loss_1_sol_pct}%</code>",
+        "",
+        f"• Spot MC: <b>${at.spot_mc:,.0f}</b> → Proyeksi (+delay): <b>${at.projected_entry_mc:,.0f}</b>",
+        f"• Pergerakan 5m / 1h: <code>{at.p_m5:+.1f}%</code> / <code>{at.p_h1:+.1f}%</code>",
+    ]
+    if plan:
+        lines.extend(
+            [
+                "",
+                "<b>⚡ Rencana Disiplin Fresh-Grad (Target $60K–$72K):</b>",
+                f"• Batas Atas Entry: <b>&lt;= ${plan.max_safe_entry_mc:,.0f}</b> (jangan kejar di atas $44K)",
+                f"• Hard Stop-Loss: <b>${plan.hard_stop_mc:,.0f} (-{plan.hard_stop_pct:.0f}%)</b>",
+                f"• TP1 (Tarik Modal 50% + Geser SL ke BE): <b>${plan.tp1_mc:,.0f} (+{plan.tp1_pct:.0f}%)</b> [R:R {plan.risk_reward_to_tp1}x]",
+                f"• TP2 (Keluar Bersih Zona $70K): <b>${plan.tp2_mc:,.0f} (+{plan.tp2_pct:.0f}%)</b> [R:R {plan.risk_reward_to_tp2}x]",
+            ]
+        )
+    lines.append(
+        f'\n<a href="https://jup.ag/swap/{SOL_MINT}-{p.mint}">Buy/Sell di Jupiter</a> · '
+        f'<a href="https://dexscreener.com/solana/{p.mint}">DexScreener</a> · '
+        f'<a href="https://rugcheck.xyz/tokens/{p.mint}">RugCheck</a>'
+    )
+    return "\n".join(lines)
+
+
 def format_entry_alert(audit: AuditResult) -> str:
-    """Router format alert Tri-Track: Jalur 3 (Micro-Scalp) vs Jalur 2 (Veteran Swing) vs Jalur 1 (Early Micro-Cap)."""
+    """Router format alert Quad-Track: Jalur 4 (Fresh-Grad) vs Jalur 3 (Micro-Scalp) vs Jalur 2 (Veteran Swing) vs Jalur 1 (Early Micro-Cap)."""
     if audit.signal_track == "VETERAN_SWING" or audit.anti_top.is_veteran_swing:
         return format_veteran_swing_alert(audit)
+    if audit.signal_track == "FRESH_GRAD_IGNITION" or audit.anti_top.is_fresh_grad_ignition:
+        return format_fresh_grad_alert(audit)
     if audit.signal_track == "MICRO_SCALP" or audit.anti_top.is_micro_scalp:
         return format_micro_scalp_alert(audit)
     return format_early_microcap_alert(audit)
@@ -246,6 +299,7 @@ class TelegramNotifier:
     def __init__(self, cfg: BotConfig) -> None:
         self.token = cfg.telegram_bot_token
         self.chat_id = cfg.telegram_chat_id
+        self.fresh_grad_chat_id = cfg.telegram_fresh_grad_chat_id or cfg.telegram_micro_chat_id or cfg.telegram_chat_id
         self.micro_chat_id = cfg.telegram_micro_chat_id or cfg.telegram_chat_id
         self.swing_chat_id = cfg.telegram_swing_chat_id or cfg.telegram_chat_id
         self.enabled = bool(self.token and self.chat_id)
@@ -255,6 +309,8 @@ class TelegramNotifier:
     def target_chat_for_audit(self, audit: AuditResult) -> str:
         if audit.signal_track == "VETERAN_SWING" or audit.anti_top.is_veteran_swing:
             return self.swing_chat_id
+        if audit.signal_track == "FRESH_GRAD_IGNITION" or audit.anti_top.is_fresh_grad_ignition:
+            return self.fresh_grad_chat_id
         if audit.signal_track == "MICRO_SCALP" or audit.anti_top.is_micro_scalp:
             return self.micro_chat_id
         return self.chat_id
@@ -342,21 +398,22 @@ async def handle_telegram_command(
             client,
             "\n".join(
                 [
-                    "<b>Corridor Desk v5.9 — Tri-Track Radar (Jalur 3 Micro-Scalp · Jalur 1 Micro-Cap · Jalur 2 Veteran Swing)</b>",
+                    "<b>Corridor Desk v6.0 — Quad-Track Radar (J4 Fresh-Grad · J3 Micro-Scalp · J1 Micro-Cap · J2 Veteran)</b>",
                     f"Runtime: <code>{'Vercel Serverless' if cfg.is_vercel else 'VPS Worker'}</code> | Storage: <code>{getattr(store, 'mode', 'sqlite')}</code>",
                     "",
-                    "<b>3 Jalur Alert Berbeda (Tanpa Overlap):</b>",
-                    "• 🟡 <b>[JALUR 3 · MICRO-SCALP]</b>: $20K–$42K lulus DEX → TP $70K (Jupiter verified, SL -18%)",
+                    "<b>4 Jalur Alert Berbeda (Tanpa Overlap):</b>",
+                    "• 🟠 <b>[JALUR 4 · FRESH-GRAD IGNITION]</b>: $20K–$42K baru lulus DEX (2–9m), nafas kuat → TP $70K (LP Lock &gt;=90%, RC&lt;=5, SL -18%)",
+                    "• 🟡 <b>[JALUR 3 · MICRO-SCALP]</b>: $20K–$42K (&gt;=10m) rebound akselerasi → TP $70K (Jupiter verified, SL -18%)",
                     "• 🟢 <b>[JALUR 1 · EARLY MICRO-CAP]</b>: $42K–$850K, Anti-ATH &amp; Anti-20m-Death",
                     "• 🔵 <b>[JALUR 2 · VETERAN SWING]</b>: $850K–$10M, usia &gt;=7 hari, keluar-masuk cepat TP +18%/+35%, SL -10%",
                     "",
                     "<b>Daftar Perintah:</b>",
-                    "• <code>/scan</code> — Pindai 11 feed organik Tri-Track + Watchlist Rescan",
-                    "• <code>/inspect &lt;MINT&gt;</code> — Audit penuh 5 layer (otomatis deteksi Jalur 1 / 2 / 3)",
+                    "• <code>/scan</code> — Pindai 13 feed organik Quad-Track (termasuk Jupiter Organic 5m) + Watchlist",
+                    "• <code>/inspect &lt;MINT&gt;</code> — Audit penuh 5 layer (otomatis deteksi Jalur 1 / 2 / 3 / 4)",
                     "• <code>/track &lt;MINT&gt; &lt;ENTRY_MC&gt; &lt;MODAL_USD&gt;</code> — Masukkan ke Exit Guard",
                     "• <code>/positions</code> — Lihat PnL &amp; AMM LP Retention posisi aktif",
                     "• <code>/close &lt;MINT&gt;</code> — Hapus posisi dari Exit Guard",
-                    "• <code>/status</code> — Cek konfigurasi Tri-Track, Watchlist &amp; penyimpanan",
+                    "• <code>/status</code> — Cek konfigurasi Quad-Track, Watchlist &amp; penyimpanan",
                 ]
             ),
             chat_id,
@@ -366,17 +423,19 @@ async def handle_telegram_command(
     if cmd == "/status":
         positions = await store.list_positions()  # type: ignore[attr-defined]
         wl_mints = await store.list_watchlist_mints(limit=15)  # type: ignore[attr-defined]
+        fg_route = "Chat Terpisah (TELEGRAM_FRESH_GRAD_CHAT_ID)" if cfg.telegram_fresh_grad_chat_id else "Chat Utama (Header 🟠 [JALUR 4 · FRESH-GRAD])"
         micro_route = "Chat Terpisah (TELEGRAM_MICRO_CHAT_ID)" if cfg.telegram_micro_chat_id else "Chat Utama (Header 🟡 [JALUR 3 · MICRO-SCALP])"
         swing_route = "Chat Terpisah (TELEGRAM_SWING_CHAT_ID)" if cfg.telegram_swing_chat_id else "Chat Utama (Header 🔵 [JALUR 2 · VETERAN SWING])"
         await tg.send_message(
             client,
             "\n".join(
                 [
-                    "<b>Status Bot Corridor Desk v5.9 (Tri-Track)</b>",
+                    "<b>Status Bot Corridor Desk v6.0 (Quad-Track)</b>",
                     f"• Lingkungan: <code>{'Vercel Serverless' if cfg.is_vercel else 'VPS'}</code> | Storage: <code>{getattr(store, 'mode', 'sqlite')}</code>",
                     f"• Posisi Aktif Exit Guard: <b>{len(positions)}</b> | Watchlist Auto-Rescan: <b>{len(wl_mints)}</b>",
                     f"• Ambang Skor Minimal: <b>{cfg.min_score}/100</b> | Delay: <b>{cfg.reaction_delay_sec}s</b>",
-                    f"• 🟡 <b>Jalur 3 (Micro-Scalp)</b>: $20K–$42K lulus DEX → TP $70K · SL -18% · Route: {micro_route}",
+                    f"• 🟠 <b>Jalur 4 (Fresh-Grad 2–9m)</b>: $20K–$42K baru lulus DEX → TP $70K · SL -18% · Route: {fg_route}",
+                    f"• 🟡 <b>Jalur 3 (Micro-Scalp &gt;=10m)</b>: $20K–$42K rebound → TP $70K · SL -18% · Route: {micro_route}",
                     "• 🟢 <b>Jalur 1 (Micro-Cap)</b>: $42K–$850K · Anti-ATH &amp; Anti-20m-Death",
                     f"• 🔵 <b>Jalur 2 (Veteran Swing)</b>: $850K–$10M · &gt;=7 hari · SL -10% / TP +18% / +35% · Route: {swing_route}",
                 ]
@@ -386,7 +445,7 @@ async def handle_telegram_command(
         return
 
     if cmd == "/scan":
-        await tg.send_message(client, "Memindai 11 feed Tri-Track (Jalur 3 Micro-Scalp + Jalur 1 Micro-Cap + Jalur 2 Veteran Swing)...", chat_id)
+        await tg.send_message(client, "Memindai 13 feed Quad-Track (J4 Fresh-Grad + J3 Micro-Scalp + J1 Micro-Cap + J2 Veteran Swing)...", chat_id)
         wl_mints = await store.list_watchlist_mints(limit=15)  # type: ignore[attr-defined]
         results, _ = await run_scan_cycle(client, cfg, watchlist_mints=wl_mints)
         ready = [r for r in results if r.verdict == "ENTRY_READY"]
@@ -401,12 +460,16 @@ async def handle_telegram_command(
                 track_badge = (
                     "🔵 Jalur 2"
                     if top_w.signal_track == "VETERAN_SWING"
-                    else ("🟡 Jalur 3" if top_w.signal_track == "MICRO_SCALP" else "🟢 Jalur 1")
+                    else (
+                        "🟠 Jalur 4"
+                        if top_w.signal_track == "FRESH_GRAD_IGNITION"
+                        else ("🟡 Jalur 3" if top_w.signal_track == "MICRO_SCALP" else "🟢 Jalur 1")
+                    )
                 )
                 extra = f"\nKandidat Watch teratas ({track_badge}): <b>${_esc(top_w.pair.symbol)}</b> ({top_w.total_score}/100) — {_esc(top_w.headline)}"
             await tg.send_message(
                 client,
-                f"Scan v5.9 Tri-Track selesai ({len(results)} diaudit | {len(watch)} Watch Pullback | {len(wl_mints)} Watchlist). Belum ada token yang lolos semua layer.{extra}",
+                f"Scan v6.0 Quad-Track selesai ({len(results)} diaudit | {len(watch)} Watch Pullback | {len(wl_mints)} Watchlist). Belum ada token yang lolos semua layer.{extra}",
                 chat_id,
             )
         else:
@@ -426,7 +489,11 @@ async def handle_telegram_command(
         track_badge = (
             "🔵 [JALUR 2 · VETERAN SWING]"
             if audit.signal_track == "VETERAN_SWING"
-            else ("🟡 [JALUR 3 · MICRO-SCALP $20K–$42K]" if audit.signal_track == "MICRO_SCALP" else "🟢 [JALUR 1 · EARLY MICRO-CAP]")
+            else (
+                "🟠 [JALUR 4 · FRESH-GRAD IGNITION]"
+                if audit.signal_track == "FRESH_GRAD_IGNITION"
+                else ("🟡 [JALUR 3 · MICRO-SCALP $20K–$42K]" if audit.signal_track == "MICRO_SCALP" else "🟢 [JALUR 1 · EARLY MICRO-CAP]")
+            )
         )
         summary = (
             format_entry_alert(audit)

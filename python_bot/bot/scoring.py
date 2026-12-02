@@ -42,8 +42,8 @@ def build_trade_plan(
         # Jalur 2 (Veteran Swing): keluar-masuk disiplin puluhan persen (SL -10%, TP1 +18%, TP2 +35%)
         max_safe_entry_mc = min(corridor.max_mc, base_mc * 1.04)
         sl_pct, tp1_pct, tp2_pct = 10.0, 18.0, 35.0
-    elif anti_top.is_micro_scalp or corridor.corridor_id == "CORRIDOR_M_MICRO_SCALP":
-        # Jalur 3 (Micro-Scalp $20K–$42K → TP $70K): ambil modal di +45%, keluar bersih di $70K–$72K sebelum tembok dump $100K!
+    elif anti_top.is_fresh_grad_ignition or anti_top.is_micro_scalp or corridor.corridor_id == "CORRIDOR_M_MICRO_SCALP":
+        # Jalur 4 (Fresh-Grad Ignition) & Jalur 3 (Micro-Scalp $20K–$42K → TP $70K): ambil modal di +45%, keluar bersih di $70K–$72K!
         max_safe_entry_mc = min(44_000.0, base_mc * 1.06)
         sl_pct = 18.0
         tp1_pct = 45.0
@@ -115,7 +115,7 @@ def score_and_finalize(
             p1 += 3
         elif 0.0 < security.mc_per_holder_usd <= 280.0:
             p1 += 1
-        if anti_top.is_micro_scalp:
+        if anti_top.is_micro_scalp or anti_top.is_fresh_grad_ignition:
             if security.total_holders >= 250 or security.holders_per_min >= 4.0:
                 p1 += 4
             elif security.total_holders >= 180:
@@ -193,7 +193,7 @@ def score_and_finalize(
             p3 += 6
         elif anti_top.avg_ticket_5m_usd >= 32.0 or anti_top.avg_ticket_1h_usd >= 32.0:
             p3 += 4
-        elif anti_top.is_micro_scalp and (anti_top.avg_ticket_5m_usd >= 25.0 or anti_top.avg_ticket_1h_usd >= 22.0):
+        elif (anti_top.is_micro_scalp or anti_top.is_fresh_grad_ignition) and (anti_top.avg_ticket_5m_usd >= 25.0 or anti_top.avg_ticket_1h_usd >= 22.0):
             p3 += 3
         elif anti_top.avg_ticket_5m_usd >= 22.0 or anti_top.avg_ticket_1h_usd >= 22.0:
             p3 += 2
@@ -249,6 +249,9 @@ def score_and_finalize(
     elif structure is not None and not structure.passed:
         chart_pts = 0
         p5_summary = f"{structure.regime} · {organic_feeds_count} organik"
+    elif anti_top.is_fresh_grad_ignition:
+        chart_pts = 5
+        p5_summary = f"Fresh-Grad {anti_top.age_minutes:.0f}m · Vol5m ${pair.vol_m5:,.0f} · {organic_feeds_count} organik"
     else:
         chart_pts = 3 if anti_top.age_minutes >= 20.0 else 1
         p5_summary = f"Usia {anti_top.age_minutes:.0f}m · {total_pools} pool · {organic_feeds_count} organik"
@@ -316,6 +319,13 @@ def score_and_finalize(
             headline = (
                 f"[JALUR 2 · VETERAN SWING] ({total_score}/100 · Usia {age_days:.0f} hari · {regime_tag}) — "
                 f"Keluar-masuk cepat TP1 +{trade_plan.tp1_pct:.0f}% / TP2 +{trade_plan.tp2_pct:.0f}%, SL -{trade_plan.hard_stop_pct:.0f}%."
+            )
+        elif anti_top.is_fresh_grad_ignition:
+            regime_tag = structure.regime if structure else "FRESH_GRAD_IGNITION"
+            headline = (
+                f"[JALUR 4 · FRESH-GRAD IGNITION $20K–$42K → TP $70K] ({total_score}/100 · Usia {anti_top.age_minutes:.0f}m · {regime_tag}) — "
+                f"Baru lulus DEX & nafas kuat ke $60K+ · TP1 ${trade_plan.tp1_mc:,.0f} (+{trade_plan.tp1_pct:.0f}%) / "
+                f"TP2 ${trade_plan.tp2_mc:,.0f} (+{trade_plan.tp2_pct:.0f}%), SL -{trade_plan.hard_stop_pct:.0f}%."
             )
         elif anti_top.is_micro_scalp:
             regime_tag = structure.regime if structure else "MICRO_RECLAIM"

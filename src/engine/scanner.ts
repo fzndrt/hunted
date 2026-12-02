@@ -332,7 +332,8 @@ export async function auditSinglePair(
     rugData,
     minHolders,
     Boolean(antiTop.metrics.isVeteranSwing),
-    Boolean(antiTop.metrics.isMicroScalp)
+    Boolean(antiTop.metrics.isMicroScalp),
+    Boolean(antiTop.metrics.isFreshGradIgnition)
   );
   const { verdict, verdictHeadline, totalScore, pillars, tradePlan } = computeScoreAndVerdict(
     security,
@@ -460,7 +461,24 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     return [gt5m, gt5mP2, gt1h, gt1hP2, gt6h, gt24h] as const;
   };
 
-  const [[gt5m, gt5mP2, gt1h, gt1hP2, gt6h, gt24h], dsPump, dsMet, dsRay, dsCto, dsProfiles] = await Promise.all([
+  type JupV2Token = {
+    id?: string;
+    mcap?: number;
+    fdv?: number;
+    liquidity?: number;
+    graduatedPool?: string;
+  };
+
+  const [
+    [gt5m, gt5mP2, gt1h, gt1hP2, gt6h, gt24h],
+    dsPump,
+    dsMet,
+    dsRay,
+    dsCto,
+    dsProfiles,
+    jupOrganic5m,
+    jupTrending5m,
+  ] = await Promise.all([
     fetchGeckoStaggered(),
     fetchJsonWithTimeout<{ pairs?: DexPairLike[] }>(
       'https://api.dexscreener.com/latest/dex/search?q=pumpswap',
@@ -481,6 +499,14 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     fetchJsonWithTimeout<Array<{ chainId?: string; tokenAddress?: string }>>(
       'https://api.dexscreener.com/token-profiles/latest/v1',
       4000
+    ),
+    fetchJsonWithTimeout<JupV2Token[]>(
+      'https://lite-api.jup.ag/tokens/v2/toporganicscore/5m?limit=50',
+      3500
+    ),
+    fetchJsonWithTimeout<JupV2Token[]>(
+      'https://lite-api.jup.ag/tokens/v2/toptrending/5m?limit=50',
+      3500
     ),
   ]);
 
@@ -549,6 +575,29 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
         recordMint(mint, weight);
         added++;
         if (added >= 20) break;
+      }
+    }
+    feedNotes.push(`${label}: ${added} mints`);
+  }
+
+  for (const [jupArr, label] of [
+    [jupOrganic5m, 'Jupiter Organic 5m'],
+    [jupTrending5m, 'Jupiter Trending 5m'],
+  ] as const) {
+    if (!Array.isArray(jupArr)) {
+      feedNotes.push(`${label}: unavailable`);
+      continue;
+    }
+    let added = 0;
+    for (const item of jupArr) {
+      const mint = String(item?.id ?? '').trim();
+      const mc = Number(item?.mcap) || Number(item?.fdv) || 0;
+      const liq = Number(item?.liquidity) || 0;
+      const hasGrad = Boolean(item?.graduatedPool) || liq >= 7_500;
+      if (!hasGrad || mc < 18_000 || mc > 10_000_000) continue;
+      if (isValidSolanaMint(mint) && !VERIFIED_HARD_QUOTE_MINTS[mint]) {
+        recordMint(mint, 4);
+        added++;
       }
     }
     feedNotes.push(`${label}: ${added} mints`);
@@ -657,9 +706,11 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     if (!inMicroScalp && !inBasicRange && !inViralBaseD && !inVeteranSwing) continue;
 
     const s1 = evaluateAntiTopLayer(best, cfg);
-    // Prioritize Micro-Scalp / Sleeper Revival / tokens that pass AntiTop or are clean pullback-watch candidates
+    // Prioritize J4 Fresh-Grad Ignition (5) -> J3 Micro-Scalp / Sleeper Revival (4) -> Passing (3) -> Pullback (2)
     const priority = s1.passed
-      ? s1.metrics.isMicroScalp || s1.metrics.isSleeperRevival
+      ? s1.metrics.isFreshGradIgnition
+        ? 5
+        : s1.metrics.isMicroScalp || s1.metrics.isSleeperRevival
         ? 4
         : 3
       : s1.isPullbackWatch

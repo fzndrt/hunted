@@ -93,7 +93,8 @@ export function evaluateSecurityLayer(
   rug: RugCheckReportLike | null,
   minHoldersRequired: number,
   isVeteranSwing = false,
-  isMicroScalp = false
+  isMicroScalp = false,
+  isFreshGrad = false
 ): SecurityAuditResult {
   const checks: GateCheck[] = [];
   const vetoReasons: string[] = [];
@@ -246,7 +247,7 @@ export function evaluateSecurityLayer(
   const supplyRaw = asNum(rug.token?.supply, 0);
   const creatorBalRaw = asNum(rug.creatorBalance, 0);
   const creatorBalancePct = supplyRaw > 0 ? (creatorBalRaw / supplyRaw) * 100 : 0;
-  const maxCreatorPct = isVeteranSwing ? 1.0 : isMicroScalp ? 2.0 : 2.5;
+  const maxCreatorPct = isVeteranSwing || isFreshGrad ? 1.0 : isMicroScalp ? 2.0 : 2.5;
   const creatorOk = creatorBalancePct <= maxCreatorPct;
 
   checks.push({
@@ -335,9 +336,12 @@ export function evaluateSecurityLayer(
     }
   }
 
-  const minLockedUsdReq = isVeteranSwing ? 80_000 : 18_000;
+  const minLockPctReq = isFreshGrad ? 90 : 80;
+  const minLockedUsdReq = isVeteranSwing ? 80_000 : isFreshGrad ? 12_000 : 18_000;
   const lpLockOk =
-    lpLockedPct === null ? true : lpLockedPct >= 80 || totalLockedUsd >= minLockedUsdReq;
+    lpLockedPct === null
+      ? !isFreshGrad
+      : lpLockedPct >= minLockPctReq || totalLockedUsd >= minLockedUsdReq;
   const hardReserveOk = hardQuoteReserveRatioPct === null ? hardQuoteVerified : hardQuoteReserveRatioPct >= 22;
 
   checks.push({
@@ -355,7 +359,7 @@ export function evaluateSecurityLayer(
     } · Hard Side: ${
       hardQuoteReserveRatioPct !== null ? `${hardQuoteReserveRatioPct.toFixed(1)}%` : 'N/A'
     }`,
-    threshold: 'LP Lock >= 80% (or >= $18K locked pool) · Hard-Quote Reserve >= 22%',
+    threshold: `LP Lock >= ${minLockPctReq}% (or >= $${Math.round(minLockedUsdReq).toLocaleString()} locked pool) · Hard-Quote Reserve >= 22%`,
     detail:
       lpLockOk && hardReserveOk
         ? 'Cadangan aset keras di kolam seimbang dan likuiditas utama terkunci.'
@@ -367,7 +371,7 @@ export function evaluateSecurityLayer(
     vetoReasons.push(
       isUnverifiableNftLp
         ? 'Pool Meteora NFT/DLMM tanpa kunci LP terverifikasi (rawan LP pull)'
-        : `LP Lock rendah (${lpLockedPct?.toFixed(1)}% < 80%)`
+        : `LP Lock rendah (${lpLockedPct !== null ? lpLockedPct.toFixed(1) : 'N/A'}% < ${minLockPctReq}%)`
     );
   }
   if (!hardReserveOk) {
@@ -434,6 +438,8 @@ export function evaluateSecurityLayer(
   const isDailyToken = ageMin >= 20 * 60;
   const maxMcPerHolder = isVeteranSwing
     ? 650
+    : isFreshGrad
+    ? 180
     : isMicroScalp
     ? 200
     : isDailyToken
@@ -443,6 +449,8 @@ export function evaluateSecurityLayer(
     : 260;
   const effectiveMinHolders = isVeteranSwing
     ? Math.max(2_500, minHoldersRequired)
+    : isFreshGrad
+    ? Math.max(200, minHoldersRequired)
     : isMicroScalp
     ? Math.max(180, minHoldersRequired)
     : minHoldersRequired;
@@ -467,11 +475,11 @@ export function evaluateSecurityLayer(
   const dangerRisksCount = Array.isArray(rug.risks)
     ? rug.risks.filter((r) => ['danger', 'error', 'critical'].includes(String(r?.level ?? '').toLowerCase())).length
     : 0;
-  const maxRcScore = isVeteranSwing ? 5 : isMicroScalp ? 15 : 35;
+  const maxRcScore = isVeteranSwing || isFreshGrad ? 5 : isMicroScalp ? 15 : 35;
   const badRcScore = rugScoreVal !== null && rugScoreVal > maxRcScore;
-  const veteranRisksFail = isVeteranSwing && warnOrDangerRisks > 0;
+  const strictRisksFail = (isVeteranSwing || isFreshGrad) && warnOrDangerRisks > 0;
   const microDangerFail = isMicroScalp && dangerRisksCount > 0;
-  const rugIntegrityOk = toxicRisks.length === 0 && !badRcScore && !veteranRisksFail && !microDangerFail;
+  const rugIntegrityOk = toxicRisks.length === 0 && !badRcScore && !strictRisksFail && !microDangerFail;
 
   checks.push({
     id: 'rugcheck_integrity',
@@ -481,9 +489,11 @@ export function evaluateSecurityLayer(
     severity: 'HARD_VETO',
     actual: rugIntegrityOk
       ? `Score ${rugScoreVal ?? 'N/A'} · Bersih`
-      : `Score ${rugScoreVal ?? 'N/A'} · ${toxicRisks.join(', ') || (veteranRisksFail ? `${warnOrDangerRisks} risk` : microDangerFail ? `${dangerRisksCount} danger` : `Skor > ${maxRcScore}`)}`,
+      : `Score ${rugScoreVal ?? 'N/A'} · ${toxicRisks.join(', ') || (strictRisksFail ? `${warnOrDangerRisks} risk` : microDangerFail ? `${dangerRisksCount} danger` : `Skor > ${maxRcScore}`)}`,
     threshold: isVeteranSwing
       ? 'Veteran Swing: RC Score <= 5 & 0 warning/danger risks'
+      : isFreshGrad
+      ? 'Jalur 4 Fresh-Grad: RC Score <= 5 & 0 warning/danger risks'
       : isMicroScalp
       ? 'Micro-Scalp: RC Score <= 15 & 0 danger risks'
       : 'RC Score <= 35 & bebas High Holder Correlation / Copycat / Hollow MC',
@@ -503,7 +513,7 @@ export function evaluateSecurityLayer(
   const isCabalConcentrated =
     top10PurePct > top10Ceiling || maxSinglePurePct > maxSingleAllowed || insiderHoldersCount >= 3;
   const holdersEnough =
-    (totalHolders === 0 && !isMicroScalp && !isVeteranSwing) ||
+    (totalHolders === 0 && !isMicroScalp && !isFreshGrad && !isVeteranSwing) ||
     (totalHolders >= effectiveMinHolders && holderDensityOk);
 
   // Detect identical twin-wallet split clusters (>= 4 wallets within 0.015% of each other)

@@ -2947,3 +2947,221 @@ def test_v59_micro_scalp_20k_to_70k_and_tri_track_isolation() -> None:
     )
     tg_fb = TelegramNotifier(cfg_fallback)
     assert tg_fb.target_chat_for_audit(audit_22) == "111"
+
+
+def test_v60_jiew_fresh_grad_ignition_and_quad_track_zero_overlap():
+    """
+    v6.0 Quad-Track Zero-Overlap:
+    1) Replay forensik $Jiew (9cR9ZDLU...pump) di menit ke-3 pasca-migrasi ($34.6K MC, Vol5m $27.5K, RC=1, LP Lock 100%)
+       -> Lolos Jalur 4 (FRESH_GRAD_IGNITION), judul alert oranye tersendiri [JALUR 4 · FRESH-GRAD IGNITION],
+          TP2 $70K–$72K (jauh di atas $60K) sebelum fase peak $151K!
+    2) Fresh-Grad bersih di MC $22K menit ke-4 (Vol5m $16K, LP $9.5K, 240H) -> ENTRY_READY dengan TP2 $70,000.
+    3) Dead-cat bounce di Jalur 3 ($26K usia 25m, Vol5m $4K vs Vol1h $60K -> accel 0.80x < 1.15x) -> HARD VETO!
+    4) Fresh-Grad gagal L1 ultra-ketat (LP Lock 82% < 90%, RC=8 > 5, Dev 1.5% > 1%, Holders 150 < 200) -> HARD VETO!
+    5) Nol-overlap 4 jalur & routing TELEGRAM_FRESH_GRAD_CHAT_ID -> TELEGRAM_MICRO_CHAT_ID -> TELEGRAM_CHAT_ID.
+    """
+    from dataclasses import replace
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+    from bot.structure import evaluate_candle_structure
+    from bot.telegram_notifier import TelegramNotifier, format_entry_alert
+
+    cfg = BotConfig()
+    now_ms = 1_770_000_000_000
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(GateCheck("jup_rt", "EXECUTION", "RT", True, "PASS", "-1.4%", "<=4.5%", "OK"),),
+        round_trip_loss_01_sol_pct=1.4,
+        depth_loss_1_sol_pct=4.5,
+        buy_impact_01_sol_pct=0.25,
+        sell_impact_01_sol_pct=0.85,
+    )
+
+    clean_jiew_rc = _clean_rugcheck()
+    clean_jiew_rc["score_normalised"] = 1
+    clean_jiew_rc["risks"] = []
+    clean_jiew_rc["totalHolders"] = 320
+    clean_jiew_rc["markets"] = [
+        {
+            "marketType": "pump_fun_amm",
+            "pubkey": "BCXrDd8zJiewPumpSwapPool11111111111111111111",
+            "lp": {
+                "baseMint": "9cR9ZDLUjFsgWUSV2sPniq86xcddXqxpWsm94qoxpump",
+                "quoteMint": "So11111111111111111111111111111111111111112",
+                "baseUSD": 5_250.0,
+                "quoteUSD": 5_250.0,
+                "lpLockedPct": 100.0,
+                "lpLockedUSD": 10_500.0,
+            },
+        }
+    ]
+
+    # --- 1. Replay $Jiew di menit ke-3 pasca-migrasi ($34.6K MC, Vol5m $27.5K) ---
+    jiew_m3 = _make_pair(
+        mint="9cR9ZDLUjFsgWUSV2sPniq86xcddXqxpWsm94qoxpump",
+        pair_address="BCXrDd8zJiewPumpSwapPool11111111111111111111",
+        dex_id="pumpswap",
+        symbol="Jiew",
+        name="Jiew",
+        market_cap=34_600.0,
+        liquidity_usd=10_500.0,  # 30.3% MC >= 22%
+        vol_m5=27_500.0,  # Turn5m 0.79x >= 0.45x
+        vol_h1=27_500.0,
+        vol_h24=27_500.0,
+        buys_m5=216,
+        sells_m5=144,  # 360 tx >= 60, Buy 60% >= 56%, ticket $76.4 >= $28
+        buys_h1=216,
+        sells_h1=144,
+        buys_h24=216,
+        sells_h24=144,
+        price_change_m5=12.0,  # [+2%, +22%]
+        price_change_h1=15.0,
+        price_change_h6=15.0,
+        price_change_h24=15.0,
+        pool_count=1,
+        is_boosted=False,
+        pair_created_at_ms=now_ms - 3 * 60_000,  # 3 menit pasca-migrasi!
+        feed_sources=("jup_organic_5m", "gecko_trending_5m"),
+    )
+    at_jiew = evaluate_anti_top(jiew_m3, cfg, now_ms=now_ms)
+    sec_jiew = evaluate_security(
+        jiew_m3,
+        clean_jiew_rc,
+        now_ms=now_ms,
+        require_micro_scalp=at_jiew.is_micro_scalp,
+        require_fresh_grad=at_jiew.is_fresh_grad_ignition,
+    )
+    st_jiew = evaluate_candle_structure(jiew_m3, at_jiew, [], [], cfg)
+    audit_jiew = score_and_finalize(jiew_m3, sec_jiew, at_jiew, exec_ok, cfg, structure=st_jiew)
+
+    assert at_jiew.passed, f"Jiew L2A failed: {[c.detail for c in at_jiew.checks if not c.passed]}"
+    assert at_jiew.is_fresh_grad_ignition is True
+    assert at_jiew.is_micro_scalp is False
+    assert at_jiew.signal_track == "FRESH_GRAD_IGNITION"
+    assert sec_jiew.passed, f"Jiew L1 failed: {[c.detail for c in sec_jiew.checks if not c.passed]}"
+    assert st_jiew.passed, f"Jiew L2B failed: {[c.detail for c in st_jiew.checks if not c.passed]}"
+    assert audit_jiew.verdict == "ENTRY_READY"
+    assert audit_jiew.signal_track == "FRESH_GRAD_IGNITION"
+    assert audit_jiew.trade_plan is not None
+    assert 70_000.0 <= audit_jiew.trade_plan.tp2_mc <= 72_000.0
+    msg_jiew = format_entry_alert(audit_jiew)
+    assert msg_jiew.startswith("🟠")
+    assert "[JALUR 4 · FRESH-GRAD IGNITION" in msg_jiew
+    assert "jup.ag" in msg_jiew
+    assert "[JALUR 3" not in msg_jiew and "[JALUR 1" not in msg_jiew
+
+    # --- 2. Fresh-Grad bersih di MC $22K menit ke-4 -> TP2 $70,000 ---
+    fresh_22k = replace(
+        jiew_m3,
+        mint="Fresh22kIgnitionToken11111111111111111111111",
+        symbol="IGN22K",
+        market_cap=22_000.0,
+        liquidity_usd=9_500.0,  # 43.2% MC >= 22%
+        vol_m5=16_000.0,  # Turn5m 0.73x >= 0.45x
+        vol_h1=16_000.0,
+        vol_h24=16_000.0,
+        buys_m5=120,
+        sells_m5=80,  # 200 tx >= 60, Buy 60%, ticket $80 >= $28
+        buys_h1=120,
+        sells_h1=80,
+        buys_h24=120,
+        sells_h24=80,
+        price_change_m5=8.5,
+        price_change_h1=12.0,
+        pair_created_at_ms=now_ms - 4 * 60_000,
+    )
+    rc_22k = {**clean_jiew_rc, "totalHolders": 240}
+    at_f22 = evaluate_anti_top(fresh_22k, cfg, now_ms=now_ms)
+    sec_f22 = evaluate_security(fresh_22k, rc_22k, now_ms=now_ms, require_fresh_grad=True)
+    audit_f22 = score_and_finalize(fresh_22k, sec_f22, at_f22, exec_ok, cfg)
+    assert at_f22.passed and at_f22.is_fresh_grad_ignition and sec_f22.passed
+    assert audit_f22.verdict == "ENTRY_READY"
+    assert audit_f22.trade_plan is not None
+    assert audit_f22.trade_plan.tp2_mc == 70_000.0
+
+    # --- 3. Dead-cat bounce di Jalur 3 ($26K usia 25m, Vol5m $4K vs Vol1h $60K -> accel 0.80x < 1.15x) -> HARD VETO ---
+    dead_cat_micro = _make_pair(
+        mint="DeadCatMicroScalpTrap11111111111111111111111",
+        dex_id="pumpswap",
+        symbol="DEADCAT",
+        market_cap=26_000.0,
+        liquidity_usd=10_000.0,
+        vol_m5=4_000.0,  # avg5m = $5K -> accel = 0.80x < 1.15x (bensin mati!)
+        vol_h1=60_000.0,
+        vol_h24=60_000.0,
+        buys_m5=58,
+        sells_m5=42,
+        buys_h1=580,
+        sells_h1=420,
+        buys_h24=580,
+        sells_h24=420,
+        price_change_m5=4.0,
+        price_change_h1=10.0,
+        pair_created_at_ms=now_ms - 25 * 60_000,
+    )
+    at_dc = evaluate_anti_top(dead_cat_micro, cfg, now_ms=now_ms)
+    assert at_dc.is_micro_scalp is True
+    assert not at_dc.passed
+    assert any(c.id == "orderflow_quality" and not c.passed for c in at_dc.checks)
+
+    # --- 4. Layer 1 Ultra-Ketat untuk Jalur 4 Fresh-Grad ---
+    rc_lock_82 = {
+        **clean_jiew_rc,
+        "markets": [
+            {
+                **clean_jiew_rc["markets"][0],
+                "lp": {**clean_jiew_rc["markets"][0]["lp"], "lpLockedPct": 82.0, "lpLockedUSD": 8_600.0},
+            }
+        ],
+    }
+    sec_lock = evaluate_security(jiew_m3, rc_lock_82, now_ms=now_ms, require_fresh_grad=True)
+    assert not sec_lock.passed
+    assert any(c.id == "lp_lock" and not c.passed for c in sec_lock.checks)
+
+    sec_rc8 = evaluate_security(jiew_m3, {**clean_jiew_rc, "score_normalised": 8}, now_ms=now_ms, require_fresh_grad=True)
+    assert not sec_rc8.passed
+    assert any(c.id == "rugcheck_integrity" and not c.passed for c in sec_rc8.checks)
+
+    rc_dev_15 = {
+        **clean_jiew_rc,
+        "creator": "DevFreshGrad15Pct111111111111111111111111111",
+        "topHolders": [
+            {"owner": "DevFreshGrad15Pct111111111111111111111111111", "pct": 1.5},
+            *clean_jiew_rc["topHolders"][1:],
+        ],
+    }
+    sec_dev15 = evaluate_security(jiew_m3, rc_dev_15, now_ms=now_ms, require_fresh_grad=True)
+    assert not sec_dev15.passed
+    assert any(c.id == "dev_supply" and not c.passed for c in sec_dev15.checks)
+
+    sec_h150 = evaluate_security(jiew_m3, {**clean_jiew_rc, "totalHolders": 150}, now_ms=now_ms, require_fresh_grad=True)
+    assert not sec_h150.passed
+    assert any(c.id == "organic_holders" and not c.passed for c in sec_h150.checks)
+
+    # --- 5. Routing Chat Telegram Jalur 4 (Dedicated -> Micro Fallback -> Main Fallback) ---
+    cfg_dedicated = BotConfig(
+        telegram_bot_token="tok",
+        telegram_chat_id="111",
+        telegram_swing_chat_id="222",
+        telegram_micro_chat_id="333",
+        telegram_fresh_grad_chat_id="444",
+    )
+    assert TelegramNotifier(cfg_dedicated).target_chat_for_audit(audit_jiew) == "444"
+
+    cfg_fb_micro = BotConfig(
+        telegram_bot_token="tok",
+        telegram_chat_id="111",
+        telegram_micro_chat_id="333",
+        telegram_fresh_grad_chat_id="",
+    )
+    assert TelegramNotifier(cfg_fb_micro).target_chat_for_audit(audit_jiew) == "333"
+
+    cfg_fb_main = BotConfig(
+        telegram_bot_token="tok",
+        telegram_chat_id="111",
+        telegram_micro_chat_id="",
+        telegram_fresh_grad_chat_id="",
+    )
+    assert TelegramNotifier(cfg_fb_main).target_chat_for_audit(audit_jiew) == "111"
+

@@ -71,13 +71,18 @@ def _evaluate_intraday_ohlcv(
     checks: list[GateCheck] = []
 
     if len(candles_5m) < 4:
-        # v5 Fallback ketat: JANGAN pernah lolosan koin tanpa OHLCV jika 5m tidak hijau kuat (>= +2%) & buyer dominan (>= 54%)
+        # v5/v6 Fallback ketat: JANGAN pernah lolosan koin tanpa OHLCV jika 5m tidak hijau kuat (>= +2%) & buyer dominan (>= 54%)
         safe_snapshot = (
             anti_top.p_m5 >= 2.0
             and anti_top.buy_ratio_5m_pct >= 54.0
             and anti_top.buy_ratio_1h_pct >= 53.0
             and (
-                (anti_top.is_hyper_viral_fasttrack and pair.vol_m5 >= 35_000.0)
+                (
+                    anti_top.is_fresh_grad_ignition
+                    and anti_top.buy_ratio_5m_pct >= 56.0
+                    and pair.vol_m5 >= 15_000.0
+                )
+                or (anti_top.is_hyper_viral_fasttrack and pair.vol_m5 >= 35_000.0)
                 or (
                     anti_top.age_minutes >= max(cfg.min_pair_age_minutes, 25.0)
                     and anti_top.is_viral_velocity
@@ -922,6 +927,7 @@ async def fetch_and_evaluate_structure(
     candles_5m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 5, 24)
     if len(candles_5m) < 4 and (
         anti_top.age_minutes <= 25.0
+        or anti_top.is_fresh_grad_ignition
         or anti_top.is_hyper_viral_fasttrack
         or anti_top.is_viral_velocity
     ):

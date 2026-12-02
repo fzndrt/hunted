@@ -36,7 +36,9 @@ export function computeScoreAndVerdict(
   const em = execution.metrics;
 
   const isVet = Boolean(m.isVeteranSwing);
-  const isMicro = Boolean(m.isMicroScalp) || antiTop.corridor?.id === 'M_MICRO_SCALP';
+  const isFreshGrad = Boolean(m.isFreshGradIgnition);
+  const isMicro =
+    Boolean(m.isMicroScalp) || isFreshGrad || antiTop.corridor?.id === 'M_MICRO_SCALP';
   // Pillar 1: Early Entry Headroom (0–25)
   const headroomPts = clamp((m.netHeadroomPct / 45) * 18, 0, 18);
   const earlyMcBonus =
@@ -282,6 +284,8 @@ export function computeScoreAndVerdict(
     verdict: 'ENTRY_READY',
     verdictHeadline: isVet
       ? `[JALUR 2 · VETERAN SWING] Keluar-masuk cepat · TP1 +${tradePlan?.tp1Pct ?? 18}% / TP2 +${tradePlan?.tp2Pct ?? 35}% · SL -${tradePlan?.hardStopPct ?? 10}%`
+      : isFreshGrad
+      ? `[JALUR 4 · FRESH-GRAD IGNITION $20K–$42K → TP $70K] Pasca-migrasi ${Math.round(m.ageMinutes)}m · TP1 +${tradePlan?.tp1Pct ?? 45}% / TP2 $${Math.round(tradePlan?.tp2Mc ?? 70_000).toLocaleString()} · SL -${tradePlan?.hardStopPct ?? 18}%`
       : isMicro
       ? `[JALUR 3 · MICRO-SCALP $20K–$42K → TP $70K] Jupiter verified · TP1 +${tradePlan?.tp1Pct ?? 45}% / TP2 $${Math.round(tradePlan?.tp2Mc ?? 70_000).toLocaleString()} · SL -${tradePlan?.hardStopPct ?? 18}%`
       : m.isSleeperRevival

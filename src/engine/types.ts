@@ -1,6 +1,10 @@
 export type Verdict = 'ENTRY_READY' | 'WATCH_PULLBACK' | 'REJECTED';
 
-export type SignalTrack = 'MICRO_SCALP' | 'EARLY_MICROCAP' | 'VETERAN_SWING';
+export type SignalTrack =
+  | 'FRESH_GRAD_IGNITION'
+  | 'MICRO_SCALP'
+  | 'EARLY_MICROCAP'
+  | 'VETERAN_SWING';
 
 export type CorridorId =
   | 'M_MICRO_SCALP'
@@ -119,6 +123,7 @@ export interface AntiTopResult {
     isBoosted?: boolean;
     hasCommunityPresence?: boolean;
     isMicroScalp?: boolean;
+    isFreshGradIgnition?: boolean;
     isVeteranSwing?: boolean;
     signalTrack?: SignalTrack;
   };

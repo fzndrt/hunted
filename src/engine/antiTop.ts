@@ -94,6 +94,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   const avgTicketM5Usd = totalTxM5 > 0 ? volM5 / totalTxM5 : 0;
   const avgTicketH1Usd = totalTxH1 > 0 ? volH1 / totalTxH1 : 0;
   const turnoverH1Ratio = spotMc > 0 ? volH1 / spotMc : 0;
+  const turnoverM5Ratio = spotMc > 0 ? volM5 / spotMc : 0;
   const baselineM5Vol = volH1 > 0 ? volH1 / 12 : 0;
   const volAccelRatio = baselineM5Vol > 0 ? volM5 / baselineM5Vol : 1.0;
 
@@ -152,18 +153,55 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   const isCorridorM = rawCorridor?.id === 'M_MICRO_SCALP';
   const isCorridorD = rawCorridor?.id === 'D_VIRAL_BASE';
   const isBondingCurveDex = BONDING_CURVE_DEX_IDS_L2.has(String(pair.dexId ?? '').trim().toLowerCase());
-  const isMicroScalp = isCorridorM && !isBondingCurveDex && liqUsd >= 8_500 && liqMcRatioPct >= 22.0;
+  // v6.0 Track 4 (FRESH_GRAD_IGNITION): 2–9m post-migration $20K–$42K with ignition velocity
+  const isFreshGradIgnition =
+    isCorridorM &&
+    !isBondingCurveDex &&
+    ageMinutes >= 2.0 &&
+    ageMinutes < 10.0 &&
+    liqUsd >= 9_000 &&
+    liqMcRatioPct >= 22.0 &&
+    volM5 >= 15_000 &&
+    turnoverM5Ratio >= 0.45 &&
+    totalTxM5 >= 60 &&
+    avgTicketM5Usd >= 28.0 &&
+    buyRatio5mPctEarly >= 56.0 &&
+    buyRatio1hPctEarly >= 54.0 &&
+    pM5 >= 2.0 &&
+    pM5 <= 22.0 &&
+    pH1 >= -10.0 &&
+    pH1 <= 185.0 &&
+    !isBoosted;
+  // v6.0 Track 3 (MICRO_SCALP): strictly >= 10m post-migration $20K–$42K (Zero Overlap with Track 4)
+  const isMicroScalp =
+    isCorridorM && !isBondingCurveDex && ageMinutes >= 10.0 && liqUsd >= 8_500 && liqMcRatioPct >= 22.0;
+  const isYoungMicroWaiting =
+    isCorridorM &&
+    !isBondingCurveDex &&
+    ageMinutes < 10.0 &&
+    !isFreshGradIgnition &&
+    liqUsd >= 8_500 &&
+    liqMcRatioPct >= 22.0;
+  const isMicroBand = isMicroScalp || isFreshGradIgnition;
   const isCorridorDViralBase =
     isCorridorD && volH1 >= 250_000 && volM5 >= 15_000 && liqUsd >= 40_000 && pM5 >= 0.0 && pM5 <= 18.0;
   const isVeteranSwing = rawCorridor?.id === 'E_VETERAN_SWING' && ageMinutes >= VETERAN_MIN_AGE_MINUTES;
-  const signalTrack = isVeteranSwing ? 'VETERAN_SWING' : isCorridorM ? 'MICRO_SCALP' : 'EARLY_MICROCAP';
+  const signalTrack: AntiTopResult['metrics']['signalTrack'] = isVeteranSwing
+    ? 'VETERAN_SWING'
+    : isFreshGradIgnition
+    ? 'FRESH_GRAD_IGNITION'
+    : isCorridorM
+    ? 'MICRO_SCALP'
+    : 'EARLY_MICROCAP';
   const corridor =
-    (isCorridorM && !isMicroScalp) || (isCorridorD && !isCorridorDViralBase) ? null : rawCorridor;
+    (isCorridorM && !isMicroBand && !isYoungMicroWaiting) || (isCorridorD && !isCorridorDViralBase)
+      ? null
+      : rawCorridor;
 
-  // 1. Corridor Check (Jalur 3: $20K–$42K | Jalur 1: $42K–$850K | Jalur 2: $850K–$10M)
+  // 1. Corridor Check (J4 Fresh-Grad 2–9m | J3 Micro-Scalp >=10m | J1 Early $42K–$850K | J2 Veteran $850K–$10M)
   const inSafeCorridor = Boolean(corridor);
   const effectiveRedZoneReason =
-    isCorridorM && !isMicroScalp
+    isCorridorM && !isMicroBand && !isYoungMicroWaiting
       ? isBondingCurveDex
         ? 'Bonding Curve Belum Lulus DEX (Ditolak — tunggu lulus PumpSwap/Meteora agar bebas rugpull).'
         : `Micro-Scalp LP Tipis ($20K–$42K wajib LP >= $8.5K & >= 22% MC, aktual $${Math.round(liqUsd).toLocaleString()} / ${liqMcRatioPct.toFixed(1)}%).`
@@ -176,6 +214,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     layer: 'ANTI_TOP',
     label: isVeteranSwing
       ? 'Jalur 2 · Veteran Swing Corridor ($850K–$10M, >=7 Hari)'
+      : isFreshGradIgnition
+      ? 'Jalur 4 · Fresh-Grad Ignition 2–9m ($20K–$42K → TP $70K)'
       : isCorridorM
       ? 'Jalur 3 · Micro-Scalp Post-Migration ($20K–$42K → TP $70K)'
       : 'Entry Corridor (A–D Micro-Cap) & Zona Atas',
@@ -183,8 +223,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     severity: 'HARD_VETO',
     actual: `$${Math.round(spotMc).toLocaleString()}`,
     threshold: cfg.includeMidCapCorridor
-      ? 'J3:$20K–$42K LP>=$8.5K(>=22%) · J1:$42K–$850K · J2:$850K–$10M >=7hri'
-      : '$20K–$42K (J3) · $42K–$210K (J1)',
+      ? 'J4:2–9m($20K–$42K) · J3:>=10m($20K–$42K) · J1:$42K–$850K · J2:$850K–$10M >=7hri'
+      : '$20K–$42K (J4/J3) · $42K–$210K (J1)',
     detail: corridor ? corridor.label : effectiveRedZoneReason ?? 'Di luar koridor entry.',
   });
   if (!inSafeCorridor) {
@@ -234,32 +274,47 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     );
   }
 
-  // 2b. Survival Age Guard (v5.1: >= 10m — atau jalur cepat Early Fast-Track 6–9m!)
-  const survivalAgeOk = ageMinutes >= 10 || isHyperViralFastTrack;
+  // 2b. Survival Age Guard (v6.0: >= 10m — atau Jalur 4 Fresh-Grad 2–9m / Early Fast-Track 6–9m!)
+  const survivalAgeOk = ageMinutes >= 10 || isHyperViralFastTrack || isFreshGradIgnition;
   checks.push({
     id: 'survival_age',
     layer: 'ANTI_TOP',
-    label: 'Usia Bertahan Pasca-Migrasi (Early-Wave >=10m)',
+    label: 'Usia Bertahan Pasca-Migrasi (Early-Wave >=10m / J4 Fresh-Grad 2–9m)',
     passed: survivalAgeOk,
     severity: 'WAIT_DIP',
-    actual: `${Math.round(ageMinutes)} menit${isVeteranSwing ? ' (VETERAN >=7HRI)' : isHyperViralFastTrack ? ' (EARLY FAST-TRACK)' : ''}`,
-    threshold: isVeteranSwing ? '>= 7 hari (10.080m)' : '>= 10 menit (atau >=6m Early Fast-Track)',
+    actual: `${Math.round(ageMinutes)} menit${
+      isVeteranSwing
+        ? ' (VETERAN >=7HRI)'
+        : isFreshGradIgnition
+        ? ' (JALUR 4 FRESH-GRAD)'
+        : isHyperViralFastTrack
+        ? ' (EARLY FAST-TRACK)'
+        : ''
+    }`,
+    threshold: isVeteranSwing
+      ? '>= 7 hari (10.080m)'
+      : isFreshGradIgnition
+      ? 'Jalur 4: 2–9m pasca-migrasi (Vol5m >= $15K, Buy >= 56%)'
+      : '>= 10 menit (atau Jalur 4 Fresh-Grad 2–9m / Fast-Track >=6m)',
     detail: isVeteranSwing
       ? `Koin veteran mapan berusia ${(ageMinutes / 1440).toFixed(0)} hari — lolos syarat usia Jalur 2.`
+      : isFreshGradIgnition
+      ? `Jalur 4 Fresh-Grad Ignition aktif (${Math.round(ageMinutes)}m pasca-migrasi, Vol5m $${Math.round(volM5).toLocaleString()}, Turn5m ${turnoverM5Ratio.toFixed(2)}x, Buy5m ${buyRatio5mPctEarly.toFixed(0)}%).`
       : isHyperViralFastTrack
       ? `Jalur Cepat Early Fast-Track aktif (${Math.round(ageMinutes)}m, Vol5m $${Math.round(volM5).toLocaleString()}).`
       : survivalAgeOk
       ? `Sudah bertahan ${Math.round(ageMinutes)} menit pasca-migrasi (lolos dump sniper awal).`
-      : `Terlalu baru (${Math.round(ageMinutes)}m < 10m) — tunggu lolos dump sniper 0–9m pertama.`,
+      : `Terlalu baru (${Math.round(ageMinutes)}m < 10m & belum memenuhi ledakan Jalur 4) — tunggu konfirmasi.`,
   });
   if (!survivalAgeOk) {
     waitReasons.push(`Terlalu baru (${Math.round(ageMinutes)}m < 10m) — tunggu lolos dump sniper awal`);
   }
 
-  // 3. Anti-Parabolic Cap & Anti-Freefall Floor (v5.6: Track 1 vs Track 2 Veteran Swing!)
+  // 3. Anti-Parabolic Cap & Anti-Freefall Floor (v6.0 Quad-Track)
   const isProvenRunner = ageMinutes >= 120 && totalTx24h >= 1_200;
   const isEarlyCorridorAWave =
     !isVeteranSwing &&
+    !isMicroBand &&
     ageMinutes < 30 &&
     spotMc <= 92_000 &&
     volM5 >= 12_000 &&
@@ -269,6 +324,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !isBoosted;
   const effectiveMaxH1 = isVeteranSwing
     ? 28.0
+    : isFreshGradIgnition
+    ? 185.0
     : isMicroScalp
     ? 140.0
     : isProvenRunner
@@ -278,6 +335,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     : Math.min(cfg.maxH1ChangePct, 115);
   const effectiveMaxM5 = isVeteranSwing
     ? 12.0
+    : isFreshGradIgnition
+    ? 22.0
     : isMicroScalp
     ? 20.0
     : isCorridorDViralBase
@@ -285,17 +344,35 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     : cfg.maxM5ChangePct;
   const viralMildPullbackAllowed =
     !isVeteranSwing &&
-    !isMicroScalp &&
+    !isMicroBand &&
     isViralVelocity &&
     volM5 >= 25_000 &&
     volH1 >= 250_000 &&
     buyRatio5mPctEarly >= 52.0 &&
     buyRatio1hPctEarly >= 53.0;
-  const m5Floor = isVeteranSwing ? 0.8 : isMicroScalp ? 1.5 : isDailyCoin ? 1.0 : viralMildPullbackAllowed ? -1.5 : 0.0;
-  const h1Floor = isVeteranSwing ? 2.0 : isMicroScalp ? -10.0 : isDailyCoin ? -4.0 : viralMildPullbackAllowed ? 0.0 : -2.0;
+  const m5Floor = isVeteranSwing
+    ? 0.8
+    : isFreshGradIgnition
+    ? 2.0
+    : isMicroScalp
+    ? 1.5
+    : isDailyCoin
+    ? 1.0
+    : viralMildPullbackAllowed
+    ? -1.5
+    : 0.0;
+  const h1Floor = isVeteranSwing
+    ? 2.0
+    : isMicroBand
+    ? -10.0
+    : isDailyCoin
+    ? -4.0
+    : viralMildPullbackAllowed
+    ? 0.0
+    : -2.0;
   const isCorridorARevival =
     !isVeteranSwing &&
-    !isMicroScalp &&
+    !isMicroBand &&
     ageMinutes >= 90 &&
     spotMc <= 92_000 &&
     volM5 >= 10_000 &&
@@ -309,7 +386,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !isBoosted;
   const m5TooHot = pM5 > effectiveMaxM5;
   const m5FallingKnife = pM5 < m5Floor || pH1 < h1Floor;
-  const viralH1CapOk = !isVeteranSwing && !isMicroScalp && (isMegaViralFlow || (isViralVelocity && pH1 <= 420.0));
+  const viralH1CapOk = !isVeteranSwing && !isMicroBand && (isMegaViralFlow || (isViralVelocity && pH1 <= 420.0));
   const h1TooExtended = pH1 > effectiveMaxH1 && !viralH1CapOk && !isCorridorARevival;
   const momentumClean = !m5TooHot && !m5FallingKnife && !h1TooExtended;
 
@@ -342,13 +419,15 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   if (m5TooHot) waitReasons.push(`Overextended 5m (+${pM5.toFixed(1)}% > +${effectiveMaxM5}%) — tunggu pullback`);
   if (h1TooExtended) waitReasons.push(`Parabolik 1h (+${pH1.toFixed(1)}% > +${effectiveMaxH1}%) — rawan puncak`);
 
-  // 4. Liquidity Floor & Depth Ratio (J3 Micro-Scalp >= $8.5K & >= 22% MC | J2 Veteran >= $80K & >= 4.5% MC)
+  // 4. Liquidity Floor & Depth Ratio (J4 >= $9K & >= 22% MC | J3 >= $8.5K & >= 22% MC | J2 Veteran >= $80K & >= 4.5% MC)
   const reqLiq = isVeteranSwing
     ? 80_000
+    : isFreshGradIgnition
+    ? 9_000
     : isMicroScalp
     ? 8_500
     : Math.max(cfg.minLiquidityUsd, corridor?.minLiqUsd ?? cfg.minLiquidityUsd);
-  const reqLiqRatio = isVeteranSwing ? 4.5 : isMicroScalp ? 22.0 : corridor?.minLiqMcRatioPct ?? 8.0;
+  const reqLiqRatio = isVeteranSwing ? 4.5 : isMicroBand ? 22.0 : corridor?.minLiqMcRatioPct ?? 8.0;
   const liqOk = liqUsd >= reqLiq && liqMcRatioPct >= reqLiqRatio;
 
   checks.push({
@@ -367,33 +446,36 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     vetoReasons.push(`Likuiditas tipis ($${Math.round(liqUsd).toLocaleString()}, ${liqMcRatioPct.toFixed(1)}% MC)`);
   }
 
-  // 5. v5.9 Demand Velocity, Net Buyer Dominance, Paid-Boost Guard & Ticket Floor
+  // 5. v6.0 Demand Velocity, Breath-to-$60K+ Guard, Paid-Boost Guard & Ticket Floor
   const minTicketM5 = isVeteranSwing
     ? 35.0
+    : isFreshGradIgnition
+    ? 28.0
     : isMicroScalp
     ? 25.0
     : isDailyCoin
     ? 22.0
     : Math.max(28.0, corridor?.minAvgTicketM5Usd ?? 28.0);
-  const minTicketH1 = isVeteranSwing ? 28.0 : isMicroScalp ? 22.0 : isDailyCoin ? 20.0 : 24.0;
+  const minTicketH1 = isVeteranSwing ? 28.0 : isFreshGradIgnition ? 24.0 : isMicroScalp ? 22.0 : isDailyCoin ? 20.0 : 24.0;
   const isMicroBotnetH1 = totalTxH1 >= 250 && avgTicketH1Usd < minTicketH1;
   const isMicroTicketM5 = totalTxM5 >= 12 && avgTicketM5Usd < minTicketM5;
   const isWhaleSiphonM5 = buysM5 >= 12 && buyRatio5mPctEarly >= 62 && pM5 < -0.5;
-  const m5MinBuy = isMicroScalp ? 55.0 : 52.0;
+  const m5MinBuy = isMicroBand ? 56.0 : 52.0;
   const h6MinBuy = isVeteranSwing ? 50.0 : 49.0;
-  const h1MinBuy = isVeteranSwing || isMicroScalp ? 53.0 : 52.0;
+  const h1MinBuy = isFreshGradIgnition ? 54.0 : isVeteranSwing || isMicroScalp ? 53.0 : 52.0;
   const isH6SellBleed = ageMinutes >= 360 && totalTxH6 >= 20 && buyRatio6hPctEarly < h6MinBuy;
-  const minAccelReq = isVeteranSwing ? 0.45 : 0.55;
+  const minAccelReq = isMicroScalp ? 1.15 : isVeteranSwing ? 0.45 : 0.55;
   const veteranVolOk = isVeteranSwing && volM5 >= 5_000;
   const microScalpVolOk = isMicroScalp && volM5 >= 8_000;
   const isVolDying =
-    ageMinutes >= 25 &&
+    ((isMicroScalp && ageMinutes >= 15) || ageMinutes >= 25) &&
+    !isFreshGradIgnition &&
     volH1 > 0 &&
     volAccelRatio < minAccelReq &&
     !isPullbackContractionOk &&
     !veteranVolOk &&
     !microScalpVolOk;
-  const isSidewaysChurnH1 = !isDailyCoin && turnoverH1Ratio >= 1.8 && pH1 < 8.0;
+  const isSidewaysChurnH1 = !isDailyCoin && !isFreshGradIgnition && turnoverH1Ratio >= 1.8 && pH1 < 8.0;
   const isExtremeWashChurn =
     !isDailyCoin &&
     turnoverH1Ratio >= 8.0 &&
@@ -405,7 +487,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !(volM5 >= 35_000 && avgTicketM5Usd >= 60.0);
   const whaleAbsorption =
     !isVeteranSwing &&
-    !isMicroScalp &&
+    !isMicroBand &&
     pM5 >= 3.0 &&
     volM5 >= 15_000 &&
     buyRatio5mPctEarly >= 44.0 &&
@@ -420,12 +502,12 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     isVeteranSwing && liqUsd >= 80_000 && volH1 >= 18_000 && buyRatio1hPctEarly >= 53.0 && buyRatio6hPctEarly >= 50.0;
   const paidBoostTrap =
     isBoosted &&
-    (isMicroScalp ||
+    (isMicroBand ||
       (!veteranCommunityBoostOk && !(volM5 >= 25_000 && buyRatio5mPctEarly >= 55.0 && pM5 >= 2.0)));
-  const isAgedCoin = !isVeteranSwing && !isMicroScalp && ageMinutes >= 720;
+  const isAgedCoin = !isVeteranSwing && !isMicroBand && ageMinutes >= 720;
   const isSteadyOrganicClimber =
     !isVeteranSwing &&
-    !isMicroScalp &&
+    !isMicroBand &&
     !isAgedCoin &&
     ageMinutes >= 45 &&
     spotMc <= 145_000 &&
@@ -437,11 +519,23 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     avgTicketM5Usd >= 28.0 &&
     totalTxH1 >= 300;
   const isEarlySub30m =
-    !isVeteranSwing && !isMicroScalp && !isAgedCoin && !isSteadyOrganicClimber && ageMinutes < 30 && spotMc <= 150_000;
+    !isVeteranSwing && !isMicroBand && !isAgedCoin && !isSteadyOrganicClimber && ageMinutes < 30 && spotMc <= 150_000;
   const earlyAgeScale = Math.max(0.4, Math.min(1.0, ageMinutes / 30));
-  const reqVolM5 = isVeteranSwing ? 2_500 : isMicroScalp ? 3_500 : isAgedCoin ? 2_000 : isSteadyOrganicClimber ? 4_500 : 8_000;
+  const reqVolM5 = isVeteranSwing
+    ? 2_500
+    : isFreshGradIgnition
+    ? 15_000
+    : isMicroScalp
+    ? 3_500
+    : isAgedCoin
+    ? 2_000
+    : isSteadyOrganicClimber
+    ? 4_500
+    : 8_000;
   const reqVolH1 = isVeteranSwing
     ? 18_000
+    : isFreshGradIgnition
+    ? 15_000
     : isMicroScalp
     ? 22_000
     : isAgedCoin
@@ -453,6 +547,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     : 55_000;
   const reqTurnH1 = isVeteranSwing
     ? 0.004
+    : isFreshGradIgnition
+    ? 0.45
     : isMicroScalp
     ? 0.65
     : isAgedCoin
@@ -462,7 +558,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     : isEarlySub30m
     ? Math.max(0.35, Number((0.6 * earlyAgeScale).toFixed(2)))
     : 0.6;
-  const minTxM5 = isMicroScalp ? 10 : 8;
+  const minTxM5 = isFreshGradIgnition ? 60 : isMicroScalp ? 10 : 8;
   const volVelocityOk =
     totalTxM5 >= minTxM5 &&
     volM5 >= reqVolM5 &&
@@ -664,6 +760,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
       isBoosted,
       hasCommunityPresence,
       isMicroScalp,
+      isFreshGradIgnition,
       isVeteranSwing,
       signalTrack,
     },

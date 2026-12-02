@@ -431,6 +431,7 @@ def evaluate_security(
     require_steady_climber_holders: bool = False,
     require_veteran_swing: bool = False,
     require_micro_scalp: bool = False,
+    require_fresh_grad: bool = False,
 ) -> SecurityResult:
     checks: list[GateCheck] = []
 
@@ -611,7 +612,9 @@ def evaluate_security(
                 dev_pct = max(dev_pct, pct)
         non_protocol_holders.append(pct)
 
-    max_dev_allowed = 1.0 if require_veteran_swing else (2.0 if require_micro_scalp else 2.5)
+    max_dev_allowed = (
+        1.0 if (require_veteran_swing or require_fresh_grad) else (2.0 if require_micro_scalp else 2.5)
+    )
     dev_ok = dev_pct <= max_dev_allowed
     checks.append(
         GateCheck(
@@ -630,13 +633,14 @@ def evaluate_security(
         )
     )
 
-    # 7. LP Lock >= 80% OR >= $18K locked pool (Veteran Swing >= $80K locked pool atau >= 80% dengan LP >= $80K)
-    min_locked_usd_req = 80_000.0 if require_veteran_swing else 18_000.0
-    lp_ok = best_lp_lock_pct >= 80.0 or best_lp_lock_usd >= min_locked_usd_req
+    # 7. LP Lock: J4 Fresh-Grad WAJIB >= 90% (atau >= $12K locked), J2 Veteran >= $80K, lainnya >= 80% atau >= $18K
+    min_lp_lock_pct_req = 90.0 if require_fresh_grad else 80.0
+    min_locked_usd_req = 80_000.0 if require_veteran_swing else (12_000.0 if require_fresh_grad else 18_000.0)
+    lp_ok = best_lp_lock_pct >= min_lp_lock_pct_req or best_lp_lock_usd >= min_locked_usd_req
     if lp_ok:
         lp_detail = (
             f"LP terverifikasi terkunci ({best_lp_lock_pct:.1f}% / ${best_lp_lock_usd:,.0f})."
-            if best_lp_lock_pct >= 80.0
+            if best_lp_lock_pct >= min_lp_lock_pct_req
             else f"Pool AMM terkunci >= ${min_locked_usd_req:,.0f} (${best_lp_lock_usd:,.0f}) meski ada posisi NFT/CLMM paralel."
         )
     elif is_meteora_nft_lp:
@@ -675,11 +679,14 @@ def evaluate_security(
         age_min = 60.0
     holders_per_min = round(total_holders / age_min, 2) if total_holders > 0 else 0.0
 
-    # 8. Minimum Organic Holder Depth & Holder Density Ratio (v5.9 Tri-Track: J3 Micro-Scalp + J1 Intraday + J2 Veteran)
+    # 8. Minimum Organic Holder Depth & Holder Density Ratio (v6.0 Quad-Track: J4 Fresh-Grad + J3 Micro-Scalp + J1 + J2)
     is_daily_token = age_min >= 20.0 * 60.0
     if require_veteran_swing:
         min_holders_req = 2_500
         max_mc_per_holder = 650.0
+    elif require_fresh_grad:
+        min_holders_req = 200
+        max_mc_per_holder = 180.0
     elif require_micro_scalp:
         min_holders_req = 180
         max_mc_per_holder = 200.0
@@ -733,9 +740,11 @@ def evaluate_security(
             )
         ):
             toxic_risk_names.append(str(r.get("name", "risk")))
-    max_rc_allowed = 5 if require_veteran_swing else (15 if require_micro_scalp else 35)
+    max_rc_allowed = (
+        5 if (require_veteran_swing or require_fresh_grad) else (15 if require_micro_scalp else 35)
+    )
     bad_rc_score = rc_score is not None and rc_score > max_rc_allowed
-    veteran_zero_risk_ok = (not require_veteran_swing) or (warn_or_danger_risks_early == 0)
+    veteran_zero_risk_ok = (not (require_veteran_swing or require_fresh_grad)) or (warn_or_danger_risks_early == 0)
     micro_zero_danger_ok = (not require_micro_scalp) or (
         sum(1 for r in risks if str(r.get("level", "")).lower() in {"danger", "error", "critical"}) == 0
     )
@@ -780,7 +789,13 @@ def evaluate_security(
         and (rc_score is None or rc_score <= 5)
     )
     holders_ok = (
-        ((total_holders == 0) and not require_hyper_viral_holders and not require_veteran_swing and not require_micro_scalp)
+        (
+            (total_holders == 0)
+            and not require_hyper_viral_holders
+            and not require_veteran_swing
+            and not require_micro_scalp
+            and not require_fresh_grad
+        )
         or (total_holders >= min_holders_req and fasttrack_clean_ok and holder_density_ok)
     )
     checks.append(
