@@ -71,9 +71,10 @@ def _evaluate_intraday_ohlcv(
     checks: list[GateCheck] = []
 
     if len(candles_5m) < 4:
-        # v5/v6 Fallback ketat: JANGAN pernah lolosan koin tanpa OHLCV jika 5m tidak hijau kuat (>= +2%) & buyer dominan (>= 54%)
+        # v6.1 Fallback ketat: JANGAN pernah loloskan koin tanpa OHLCV jika 5m tidak hijau kuat & buyer dominan
+        min_fallback_m5 = 1.5 if anti_top.is_fresh_grad_ignition else 2.0
         safe_snapshot = (
-            anti_top.p_m5 >= 2.0
+            anti_top.p_m5 >= min_fallback_m5
             and anti_top.buy_ratio_5m_pct >= 54.0
             and anti_top.buy_ratio_1h_pct >= 53.0
             and (

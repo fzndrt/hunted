@@ -3165,3 +3165,182 @@ def test_v60_jiew_fresh_grad_ignition_and_quad_track_zero_overlap():
     )
     assert TelegramNotifier(cfg_fb_main).target_chat_for_audit(audit_jiew) == "111"
 
+
+def test_v61_beat_and_two_fresh_grad_precision_calibration():
+    """
+    v6.1 Kalibrasi Presisi Jalur 4 (FRESH_GRAD_IGNITION) berbasis 3 runner riil ($Jiew, $BEAT, $TWO):
+    1) $BEAT (3yEaiiDX...pump) menit ke-1.5 ($29.3K, LP $8.2K = 28% MC, Vol5m $54.6K, 5m +24.7%) &
+       menit ke-2.0 ($38.0K, LP $10.6K, Vol5m $70K, 5m +61.7%) -> Keduanya ENTRY_READY di Jalur 4!
+    2) $TWO (7jHGjfwe...pump) menit ke-5 ($40.4K, 5m +133% bounce pasca-dip migrasi, 1h +53%, Vol5m $52K) &
+       menit ke-6 ($39.7K, 5m +97.5%, 1h +50.4%, Vol5m $52.9K) -> Keduanya ENTRY_READY di Jalur 4 (tidak bocor ke Jalur 1)!
+    3) Pengaman ketat tetap aktif: usia <1m (0.5m), LP tipis ($6K < $7.2K), spike >+135% (+150%), & merah (-5%) TETAP DITOLAK!
+    """
+    from dataclasses import replace
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+    from bot.structure import evaluate_candle_structure
+    from bot.telegram_notifier import format_entry_alert
+
+    cfg = BotConfig()
+    now_ms = 1_797_052_800_000
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(GateCheck("jup_rt", "EXECUTION", "RT", True, "PASS", "-1.2%", "<=4.5%", "OK"),),
+        round_trip_loss_01_sol_pct=1.2,
+        depth_loss_1_sol_pct=4.5,
+        buy_impact_01_sol_pct=0.25,
+        sell_impact_01_sol_pct=0.75,
+    )
+
+    clean_rc = _clean_rugcheck()
+    clean_rc["score_normalised"] = 1
+    clean_rc["risks"] = []
+    clean_rc["totalHolders"] = 260
+    clean_rc["markets"] = [
+        {
+            "marketType": "pump_fun_amm",
+            "pubkey": "12y22NrWKkEM7evms59xr8VFcBoLu1aqspmtv77DQXv2",
+            "lp": {
+                "baseMint": "3yEaiiDXzAsvSkEpoksMH6UPMhoMym1bwDTfqyd4pump",
+                "quoteMint": "So11111111111111111111111111111111111111112",
+                "baseUSD": 4_100.0,
+                "quoteUSD": 4_100.0,
+                "lpLockedPct": 99.99,
+                "lpLockedUSD": 8_200.0,
+            },
+        }
+    ]
+
+    # --- 1A. $BEAT di menit ke-1.5 ($29.3K, LP $8.2K = 28% MC, Vol5m $54.6K, 5m +24.7%) ---
+    beat_m1 = _make_pair(
+        mint="3yEaiiDXzAsvSkEpoksMH6UPMhoMym1bwDTfqyd4pump",
+        pair_address="12y22NrWKkEM7evms59xr8VFcBoLu1aqspmtv77DQXv2",
+        dex_id="pumpswap",
+        symbol="BEAT",
+        name="Heartbeat",
+        market_cap=29_300.0,
+        liquidity_usd=8_204.0,  # 28% MC >= 22% & >= $7.2K
+        vol_m5=54_600.0,
+        vol_h1=54_600.0,
+        vol_h24=54_600.0,
+        buys_m5=360,
+        sells_m5=240,  # 600 tx, 60% buy, $91/tx
+        buys_h1=360,
+        sells_h1=240,
+        buys_h24=360,
+        sells_h24=240,
+        price_change_m5=24.7,
+        price_change_h1=24.7,
+        price_change_h6=24.7,
+        price_change_h24=24.7,
+        pair_created_at_ms=now_ms - 90_000,  # 1.5 menit pasca-migrasi!
+        feed_sources=("jup_organic_5m", "gecko_trending_5m"),
+    )
+    at_b1 = evaluate_anti_top(beat_m1, cfg, now_ms=now_ms)
+    sec_b1 = evaluate_security(beat_m1, clean_rc, now_ms=now_ms, require_fresh_grad=at_b1.is_fresh_grad_ignition)
+    st_b1 = evaluate_candle_structure(beat_m1, at_b1, [], [], cfg)
+    audit_b1 = score_and_finalize(beat_m1, sec_b1, at_b1, exec_ok, cfg, structure=st_b1)
+    assert at_b1.passed and at_b1.is_fresh_grad_ignition and at_b1.signal_track == "FRESH_GRAD_IGNITION"
+    assert sec_b1.passed and st_b1.passed
+    assert audit_b1.verdict == "ENTRY_READY"
+    assert audit_b1.trade_plan is not None and 70_000.0 <= audit_b1.trade_plan.tp2_mc <= 72_000.0
+    assert format_entry_alert(audit_b1).startswith("🟠")
+
+    # --- 1B. $BEAT di menit ke-2.0 ($38.0K, 5m +61.7%) ---
+    beat_m2 = replace(
+        beat_m1,
+        market_cap=38_000.0,
+        liquidity_usd=10_640.0,
+        vol_m5=70_000.0,
+        vol_h1=70_000.0,
+        price_change_m5=61.7,
+        price_change_h1=61.7,
+        pair_created_at_ms=now_ms - 120_000,
+    )
+    at_b2 = evaluate_anti_top(beat_m2, cfg, now_ms=now_ms)
+    sec_b2 = evaluate_security(beat_m2, clean_rc, now_ms=now_ms, require_fresh_grad=at_b2.is_fresh_grad_ignition)
+    audit_b2 = score_and_finalize(beat_m2, sec_b2, at_b2, exec_ok, cfg)
+    assert at_b2.passed and at_b2.is_fresh_grad_ignition and audit_b2.verdict == "ENTRY_READY"
+
+    # --- 2. $TWO di menit ke-5 ($40.4K, 5m +133% bounce pasca-dip migrasi) & menit ke-6 ($39.7K, 5m +97.5%) ---
+    two_m5 = _make_pair(
+        mint="7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump",
+        pair_address="HdngvFTYVLFETcmv5ND3G3upH4yNR5r6NLyFUJtYD5mo",
+        dex_id="pumpswap",
+        symbol="TWO",
+        name="TwoStrangers",
+        market_cap=40_400.0,
+        liquidity_usd=11_300.0,
+        vol_m5=52_000.0,
+        vol_h1=70_100.0,
+        vol_h24=70_100.0,
+        buys_m5=350,
+        sells_m5=230,  # 60.3% buy, $89.6/tx
+        buys_h1=520,
+        sells_h1=380,
+        buys_h24=520,
+        sells_h24=380,
+        price_change_m5=133.0,  # bounce dari dip $17.3K -> $40.4K!
+        price_change_h1=53.0,
+        price_change_h6=53.0,
+        price_change_h24=53.0,
+        pair_created_at_ms=now_ms - 5 * 60_000,
+        feed_sources=("jup_organic_5m", "gecko_trending_5m"),
+    )
+    two_rc = {
+        **clean_rc,
+        "totalHolders": 320,
+        "markets": [
+            {
+                "marketType": "pump_fun_amm",
+                "pubkey": "HdngvFTYVLFETcmv5ND3G3upH4yNR5r6NLyFUJtYD5mo",
+                "lp": {
+                    "baseMint": "7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump",
+                    "quoteMint": "So11111111111111111111111111111111111111112",
+                    "baseUSD": 5_650.0,
+                    "quoteUSD": 5_650.0,
+                    "lpLockedPct": 100.0,
+                    "lpLockedUSD": 11_300.0,
+                },
+            }
+        ],
+    }
+    at_t5 = evaluate_anti_top(two_m5, cfg, now_ms=now_ms)
+    sec_t5 = evaluate_security(two_m5, two_rc, now_ms=now_ms, require_fresh_grad=at_t5.is_fresh_grad_ignition)
+    audit_t5 = score_and_finalize(two_m5, sec_t5, at_t5, exec_ok, cfg)
+    assert at_t5.passed, f"TWO m+5 L2A failed: {[c.detail for c in at_t5.checks if not c.passed]}"
+    assert at_t5.is_fresh_grad_ignition is True
+    assert at_t5.corridor_id == "CORRIDOR_M_MICRO_SCALP"
+    assert at_t5.signal_track == "FRESH_GRAD_IGNITION"
+    assert audit_t5.verdict == "ENTRY_READY"
+
+    two_m6 = replace(
+        two_m5,
+        market_cap=39_700.0,
+        vol_m5=52_900.0,
+        price_change_m5=97.5,
+        price_change_h1=50.4,
+        pair_created_at_ms=now_ms - 6 * 60_000,
+    )
+    at_t6 = evaluate_anti_top(two_m6, cfg, now_ms=now_ms)
+    sec_t6 = evaluate_security(two_m6, two_rc, now_ms=now_ms, require_fresh_grad=at_t6.is_fresh_grad_ignition)
+    audit_t6 = score_and_finalize(two_m6, sec_t6, at_t6, exec_ok, cfg)
+    assert at_t6.passed and at_t6.is_fresh_grad_ignition and audit_t6.verdict == "ENTRY_READY"
+
+    # --- 3. Pengaman negatif tetap menolak koin tidak layak ---
+    sub_1m = replace(beat_m1, pair_created_at_ms=now_ms - 30_000)  # 0.5m < 1.0m
+    assert not evaluate_anti_top(sub_1m, cfg, now_ms=now_ms).is_fresh_grad_ignition
+
+    thin_lp = replace(beat_m1, liquidity_usd=6_000.0)  # < $7.2K
+    at_thin = evaluate_anti_top(thin_lp, cfg, now_ms=now_ms)
+    assert not at_thin.passed and not at_thin.is_fresh_grad_ignition
+
+    extreme_spike = replace(two_m5, price_change_m5=150.0)  # > +135%
+    assert not evaluate_anti_top(extreme_spike, cfg, now_ms=now_ms).is_fresh_grad_ignition
+
+    red_knife = replace(beat_m1, price_change_m5=-5.0)
+    at_red = evaluate_anti_top(red_knife, cfg, now_ms=now_ms)
+    assert not at_red.passed and not at_red.is_fresh_grad_ignition
+
+

@@ -593,7 +593,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
       const mint = String(item?.id ?? '').trim();
       const mc = Number(item?.mcap) || Number(item?.fdv) || 0;
       const liq = Number(item?.liquidity) || 0;
-      const hasGrad = Boolean(item?.graduatedPool) || liq >= 7_500;
+      const hasGrad = Boolean(item?.graduatedPool) || liq >= 7_000;
       if (!hasGrad || mc < 18_000 || mc > 10_000_000) continue;
       if (isValidSolanaMint(mint) && !VERIFIED_HARD_QUOTE_MINTS[mint]) {
         recordMint(mint, 4);
@@ -696,7 +696,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     const inMicroScalp =
       mc >= 19_500 &&
       mc <= 43_000 &&
-      liq >= 8_500 &&
+      liq >= 7_200 &&
       liq / Math.max(1, mc) >= 0.22 &&
       !BONDING_CURVE_DEX_IDS.has(dexLower);
     const inBasicRange = mc > 42_000 && mc <= 450_000 && liq >= 10_000;

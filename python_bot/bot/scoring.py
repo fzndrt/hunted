@@ -44,7 +44,7 @@ def build_trade_plan(
         sl_pct, tp1_pct, tp2_pct = 10.0, 18.0, 35.0
     elif anti_top.is_fresh_grad_ignition or anti_top.is_micro_scalp or corridor.corridor_id == "CORRIDOR_M_MICRO_SCALP":
         # Jalur 4 (Fresh-Grad Ignition) & Jalur 3 (Micro-Scalp $20K–$42K → TP $70K): ambil modal di +45%, keluar bersih di $70K–$72K!
-        max_safe_entry_mc = min(44_000.0, base_mc * 1.06)
+        max_safe_entry_mc = min(46_000.0 if anti_top.is_fresh_grad_ignition else 44_000.0, base_mc * 1.06)
         sl_pct = 18.0
         tp1_pct = 45.0
         target_tp2_mc = min(72_000.0, max(70_000.0, base_mc * 1.80))
@@ -165,7 +165,8 @@ def score_and_finalize(
         elif anti_top.avg_ticket_5m_usd >= 35.0 or anti_top.avg_ticket_1h_usd >= 30.0:
             p3 += 4
     else:
-        if 1.5 <= anti_top.p_m5 <= cfg.max_m5_change_pct:
+        max_p3_m5 = 135.0 if anti_top.is_fresh_grad_ignition else cfg.max_m5_change_pct
+        if 1.5 <= anti_top.p_m5 <= max_p3_m5:
             p3 += 6
         elif 0.0 <= anti_top.p_m5 < 1.5:
             p3 += 4

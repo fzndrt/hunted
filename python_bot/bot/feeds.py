@@ -470,7 +470,7 @@ async def discover_solana_candidates(
                     continue
                 mc_val = _safe_float(item.get("mcap"))
                 liq_val = _safe_float(item.get("liquidity"))
-                is_grad = bool(item.get("graduatedPool")) or liq_val >= 8_000.0
+                is_grad = bool(item.get("graduatedPool")) or liq_val >= 7_000.0
                 if is_grad and 18_000.0 <= mc_val <= 10_000_000.0:
                     add_mint(str(item.get("id") or ""), key)
                     jup_added += 1

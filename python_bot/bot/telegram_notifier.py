@@ -218,7 +218,7 @@ def format_micro_scalp_alert(audit: AuditResult) -> str:
 
 
 def format_fresh_grad_alert(audit: AuditResult) -> str:
-    """Format Alert JALUR 4 — Fresh-Grad Ignition ($20K–$42K · Usia 2–9m Pasca-Lulus DEX → Nafas ke $60K–$72K)."""
+    """Format Alert JALUR 4 — Fresh-Grad Ignition ($20K–$42K · Usia 1–9m Pasca-Lulus DEX → Nafas ke $60K–$72K)."""
     p = audit.pair
     at = audit.anti_top
     ex = audit.execution
@@ -398,11 +398,11 @@ async def handle_telegram_command(
             client,
             "\n".join(
                 [
-                    "<b>Corridor Desk v6.0 — Quad-Track Radar (J4 Fresh-Grad · J3 Micro-Scalp · J1 Micro-Cap · J2 Veteran)</b>",
+                    "<b>Corridor Desk v6.1 — Quad-Track Radar (J4 Fresh-Grad · J3 Micro-Scalp · J1 Micro-Cap · J2 Veteran)</b>",
                     f"Runtime: <code>{'Vercel Serverless' if cfg.is_vercel else 'VPS Worker'}</code> | Storage: <code>{getattr(store, 'mode', 'sqlite')}</code>",
                     "",
                     "<b>4 Jalur Alert Berbeda (Tanpa Overlap):</b>",
-                    "• 🟠 <b>[JALUR 4 · FRESH-GRAD IGNITION]</b>: $20K–$42K baru lulus DEX (2–9m), nafas kuat → TP $70K (LP Lock &gt;=90%, RC&lt;=5, SL -18%)",
+                    "• 🟠 <b>[JALUR 4 · FRESH-GRAD IGNITION]</b>: $20K–$42K baru lulus DEX (1–9m), nafas kuat → TP $70K (LP Lock &gt;=90%, RC&lt;=5, SL -18%)",
                     "• 🟡 <b>[JALUR 3 · MICRO-SCALP]</b>: $20K–$42K (&gt;=10m) rebound akselerasi → TP $70K (Jupiter verified, SL -18%)",
                     "• 🟢 <b>[JALUR 1 · EARLY MICRO-CAP]</b>: $42K–$850K, Anti-ATH &amp; Anti-20m-Death",
                     "• 🔵 <b>[JALUR 2 · VETERAN SWING]</b>: $850K–$10M, usia &gt;=7 hari, keluar-masuk cepat TP +18%/+35%, SL -10%",
@@ -430,11 +430,11 @@ async def handle_telegram_command(
             client,
             "\n".join(
                 [
-                    "<b>Status Bot Corridor Desk v6.0 (Quad-Track)</b>",
+                    "<b>Status Bot Corridor Desk v6.1 (Quad-Track)</b>",
                     f"• Lingkungan: <code>{'Vercel Serverless' if cfg.is_vercel else 'VPS'}</code> | Storage: <code>{getattr(store, 'mode', 'sqlite')}</code>",
                     f"• Posisi Aktif Exit Guard: <b>{len(positions)}</b> | Watchlist Auto-Rescan: <b>{len(wl_mints)}</b>",
                     f"• Ambang Skor Minimal: <b>{cfg.min_score}/100</b> | Delay: <b>{cfg.reaction_delay_sec}s</b>",
-                    f"• 🟠 <b>Jalur 4 (Fresh-Grad 2–9m)</b>: $20K–$42K baru lulus DEX → TP $70K · SL -18% · Route: {fg_route}",
+                    f"• 🟠 <b>Jalur 4 (Fresh-Grad 1–9m)</b>: $20K–$42K baru lulus DEX → TP $70K · SL -18% · Route: {fg_route}",
                     f"• 🟡 <b>Jalur 3 (Micro-Scalp &gt;=10m)</b>: $20K–$42K rebound → TP $70K · SL -18% · Route: {micro_route}",
                     "• 🟢 <b>Jalur 1 (Micro-Cap)</b>: $42K–$850K · Anti-ATH &amp; Anti-20m-Death",
                     f"• 🔵 <b>Jalur 2 (Veteran Swing)</b>: $850K–$10M · &gt;=7 hari · SL -10% / TP +18% / +35% · Route: {swing_route}",
@@ -469,7 +469,7 @@ async def handle_telegram_command(
                 extra = f"\nKandidat Watch teratas ({track_badge}): <b>${_esc(top_w.pair.symbol)}</b> ({top_w.total_score}/100) — {_esc(top_w.headline)}"
             await tg.send_message(
                 client,
-                f"Scan v6.0 Quad-Track selesai ({len(results)} diaudit | {len(watch)} Watch Pullback | {len(wl_mints)} Watchlist). Belum ada token yang lolos semua layer.{extra}",
+                f"Scan v6.1 Quad-Track selesai ({len(results)} diaudit | {len(watch)} Watch Pullback | {len(wl_mints)} Watchlist). Belum ada token yang lolos semua layer.{extra}",
                 chat_id,
             )
         else:

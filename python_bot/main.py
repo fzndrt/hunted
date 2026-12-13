@@ -44,7 +44,7 @@ async def scanner_loop(
                 if w.security.passed:
                     await store.add_watchlist_mint(w.pair.mint, ttl_minutes=120)
             logger.info(
-                "Scan v6.0 Quad-Track selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | feeds=%s",
+                "Scan v6.1 Quad-Track selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | feeds=%s",
                 len(results),
                 len(ready),
                 len(watch),

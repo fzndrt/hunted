@@ -118,6 +118,8 @@ export function computeScoreAndVerdict(
   let p5 = 0;
   if (isVet && m.pM5 >= 0.8 && m.pM5 <= 12.0) {
     p5 = 7;
+  } else if (isFreshGrad && m.pM5 >= 1.5 && m.pM5 <= 135.0) {
+    p5 = 7;
   } else if (m.isSleeperRevival) {
     p5 = 7;
   } else if (m.pM5 >= 2.0 && m.pM5 <= 16.0) {
@@ -207,7 +209,7 @@ export function computeScoreAndVerdict(
     const maxSafeEntryMc = antiTop.corridor
       ? Math.round(
           Math.min(
-            isMicro ? 44_000 : antiTop.corridor.maxMc,
+            isFreshGrad ? 46_000 : isMicro ? 44_000 : antiTop.corridor.maxMc,
             baseEntryMc * (isVet ? 1.04 : isMicro ? 1.06 : 1.05)
           )
         )

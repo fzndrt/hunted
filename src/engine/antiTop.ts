@@ -153,13 +153,13 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   const isCorridorM = rawCorridor?.id === 'M_MICRO_SCALP';
   const isCorridorD = rawCorridor?.id === 'D_VIRAL_BASE';
   const isBondingCurveDex = BONDING_CURVE_DEX_IDS_L2.has(String(pair.dexId ?? '').trim().toLowerCase());
-  // v6.0 Track 4 (FRESH_GRAD_IGNITION): 2–9m post-migration $20K–$42K with ignition velocity
+  // v6.1 Track 4 (FRESH_GRAD_IGNITION): 1–9m post-migration $20K–$42K (calibrated on $Jiew, $BEAT, $TWO)
   const isFreshGradIgnition =
     isCorridorM &&
     !isBondingCurveDex &&
-    ageMinutes >= 2.0 &&
+    ageMinutes >= 1.0 &&
     ageMinutes < 10.0 &&
-    liqUsd >= 9_000 &&
+    liqUsd >= 7_200 &&
     liqMcRatioPct >= 22.0 &&
     volM5 >= 15_000 &&
     turnoverM5Ratio >= 0.45 &&
@@ -167,12 +167,12 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     avgTicketM5Usd >= 28.0 &&
     buyRatio5mPctEarly >= 56.0 &&
     buyRatio1hPctEarly >= 54.0 &&
-    pM5 >= 2.0 &&
-    pM5 <= 22.0 &&
-    pH1 >= -10.0 &&
+    pM5 >= 1.5 &&
+    pM5 <= 135.0 &&
+    pH1 >= -15.0 &&
     pH1 <= 185.0 &&
     !isBoosted;
-  // v6.0 Track 3 (MICRO_SCALP): strictly >= 10m post-migration $20K–$42K (Zero Overlap with Track 4)
+  // v6.1 Track 3 (MICRO_SCALP): strictly >= 10m post-migration $20K–$42K (Zero Overlap with Track 4)
   const isMicroScalp =
     isCorridorM && !isBondingCurveDex && ageMinutes >= 10.0 && liqUsd >= 8_500 && liqMcRatioPct >= 22.0;
   const isYoungMicroWaiting =
@@ -180,7 +180,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !isBondingCurveDex &&
     ageMinutes < 10.0 &&
     !isFreshGradIgnition &&
-    liqUsd >= 8_500 &&
+    liqUsd >= 7_200 &&
     liqMcRatioPct >= 22.0;
   const isMicroBand = isMicroScalp || isFreshGradIgnition;
   const isCorridorDViralBase =
@@ -249,7 +249,9 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   const estExecFrictionPct = isVeteranSwing ? 1.8 + PRIORITY_TIP_BUFFER_PCT : 3.2 + PRIORITY_TIP_BUFFER_PCT;
   const netHeadroomPct = grossHeadroomPct - estExecFrictionPct;
 
-  const projectedHitsWall = corridor ? projectedEntryMc > corridor.maxMc * 1.03 : false;
+  const projectedHitsWall = corridor
+    ? projectedEntryMc > (isFreshGradIgnition ? 47_500 : corridor.maxMc * 1.03)
+    : false;
   const headroomOk = !projectedHitsWall && netHeadroomPct >= cfg.minNetHeadroomPct;
 
   checks.push({
@@ -336,7 +338,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   const effectiveMaxM5 = isVeteranSwing
     ? 12.0
     : isFreshGradIgnition
-    ? 22.0
+    ? 135.0
     : isMicroScalp
     ? 20.0
     : isCorridorDViralBase
@@ -353,7 +355,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   const m5Floor = isVeteranSwing
     ? 0.8
     : isFreshGradIgnition
-    ? 2.0
+    ? 1.5
     : isMicroScalp
     ? 1.5
     : isDailyCoin
@@ -363,7 +365,9 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     : 0.0;
   const h1Floor = isVeteranSwing
     ? 2.0
-    : isMicroBand
+    : isFreshGradIgnition
+    ? -15.0
+    : isMicroScalp
     ? -10.0
     : isDailyCoin
     ? -4.0
@@ -419,11 +423,11 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   if (m5TooHot) waitReasons.push(`Overextended 5m (+${pM5.toFixed(1)}% > +${effectiveMaxM5}%) — tunggu pullback`);
   if (h1TooExtended) waitReasons.push(`Parabolik 1h (+${pH1.toFixed(1)}% > +${effectiveMaxH1}%) — rawan puncak`);
 
-  // 4. Liquidity Floor & Depth Ratio (J4 >= $9K & >= 22% MC | J3 >= $8.5K & >= 22% MC | J2 Veteran >= $80K & >= 4.5% MC)
+  // 4. Liquidity Floor & Depth Ratio (J4 >= $7.2K | J3 >= $8.5K & >= 22% MC | J2 Veteran >= $80K & >= 4.5% MC)
   const reqLiq = isVeteranSwing
     ? 80_000
     : isFreshGradIgnition
-    ? 9_000
+    ? 7_200
     : isMicroScalp
     ? 8_500
     : Math.max(cfg.minLiquidityUsd, corridor?.minLiqUsd ?? cfg.minLiquidityUsd);

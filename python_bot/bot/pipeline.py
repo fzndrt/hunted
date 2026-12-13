@@ -200,14 +200,14 @@ async def run_scan_cycle(
 
     from .feeds import BONDING_CURVE_DEX_IDS
 
-    # Jalur 4 (Fresh-Grad Ignition 2–9m) & Jalur 3 (Micro-Scalp >=10m, $20K–$42K → TP $70K):
-    # Fresh-Grad (Vol5m >= $15K, usia 2–9m) diprioritaskan paling depan agar koin seperti $Jiew langsung diaudit sebelum lari ke $55K+!
+    # Jalur 4 (Fresh-Grad Ignition 1–9m) & Jalur 3 (Micro-Scalp >=10m, $20K–$42K → TP $70K):
+    # Fresh-Grad (Vol5m >= $15K, usia 1–9m, LP >= $7.2K & >= 22% MC) diprioritaskan paling depan agar $BEAT/$TWO/$Jiew langsung diaudit!
     micro_scalp_pool = [
         p
         for p in candidates
         if (
             19_500.0 <= p.market_cap <= 43_000.0
-            and p.liquidity_usd >= 8_500.0
+            and p.liquidity_usd >= 7_200.0
             and (p.liquidity_usd / max(1.0, p.market_cap)) >= 0.22
             and p.dex_id.strip().lower() not in BONDING_CURVE_DEX_IDS
             and (not p.is_boosted)
@@ -217,7 +217,7 @@ async def run_scan_cycle(
     ]
     micro_scalp_pool.sort(
         key=lambda p: (
-            1 if (2.0 <= _age_min(p) < cfg.min_pair_age_minutes and p.vol_m5 >= 15_000.0) else 0,
+            1 if (1.0 <= _age_min(p) < cfg.min_pair_age_minutes and p.vol_m5 >= 15_000.0) else 0,
             1 if "watchlist_rescan" in p.feed_sources else 0,
             1 if (p.has_socials or p.has_website) else 0,
             round(p.vol_m5 / max(1.0, p.market_cap), 3),

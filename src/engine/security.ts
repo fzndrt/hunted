@@ -450,7 +450,7 @@ export function evaluateSecurityLayer(
   const effectiveMinHolders = isVeteranSwing
     ? Math.max(2_500, minHoldersRequired)
     : isFreshGrad
-    ? Math.max(200, minHoldersRequired)
+    ? Math.max(180, minHoldersRequired)
     : isMicroScalp
     ? Math.max(180, minHoldersRequired)
     : minHoldersRequired;

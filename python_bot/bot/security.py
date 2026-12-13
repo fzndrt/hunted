@@ -685,7 +685,7 @@ def evaluate_security(
         min_holders_req = 2_500
         max_mc_per_holder = 650.0
     elif require_fresh_grad:
-        min_holders_req = 200
+        min_holders_req = 180
         max_mc_per_holder = 180.0
     elif require_micro_scalp:
         min_holders_req = 180

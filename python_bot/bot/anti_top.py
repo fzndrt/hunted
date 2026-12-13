@@ -158,14 +158,17 @@ def evaluate_anti_top(
     is_corridor_e = corridor is not None and corridor.corridor_id == "CORRIDOR_E_VETERAN_SWING"
     is_bonding_curve_dex = pair.dex_id.strip().lower() in BONDING_CURVE_DEX_IDS_L2
 
-    # Jalur 4 — Fresh-Grad Ignition ($20K–$42K, usia 2–9m pasca-migrasi DEX → target nafas ke $60K–$72K):
-    # Disjoint 100% dari Jalur 3 (usia >= 10m). Menangkap koin baru lulus DEX seperti $Jiew di $34K–$42K SEBELUM puncak!
+    # Jalur 4 — Fresh-Grad Ignition v6.1 ($20K–$42K spot, proj <= $47.5K, usia 1–9m pasca-migrasi DEX → TP $70K):
+    # Disjoint 100% dari Jalur 3 (usia >= 10m). Dikalibrasi dari 3 runner riil ($Jiew, $BEAT, $TWO):
+    # - LP awal PumpSwap di $21K–$29K alami berada di $7.2K–$8.5K (28–35% MC >= 22%)
+    # - 5m [+1.5%..+135%] & 1h [-15%..+185%] karena bounce pasca-dip migrasi di MC <= $42K secara alami mencetak 5m +40%..+133%
     vol_m5_turnover_ratio = (pair.vol_m5 / spot_mc) if spot_mc > 0 else 0.0
+    in_fresh_grad_mc_band = 20_000.0 <= spot_mc <= 42_000.0 and projected_entry_mc <= 47_500.0
     is_fresh_grad_ignition = (
-        is_corridor_m
+        in_fresh_grad_mc_band
         and (not is_bonding_curve_dex)
-        and (2.0 <= age_minutes < cfg.min_pair_age_minutes)
-        and liq_usd >= 9_000.0
+        and (1.0 <= age_minutes < cfg.min_pair_age_minutes)
+        and liq_usd >= 7_200.0
         and liq_mc_ratio_pct >= 22.0
         and pair.vol_m5 >= 15_000.0
         and pair.vol_h1 >= 15_000.0
@@ -174,14 +177,21 @@ def evaluate_anti_top(
         and avg_ticket_5m >= 28.0
         and buy_ratio_5m >= 56.0
         and buy_ratio_1h >= 54.0
-        and 2.0 <= p_m5 <= 22.0
+        and 1.5 <= p_m5 <= 135.0
+        and -15.0 <= p_h1 <= 185.0
         and (not pair.is_boosted)
     )
+    if is_fresh_grad_ignition:
+        corridor = ENTRY_CORRIDORS[0]
+        is_corridor_m = True
+        is_corridor_d = False
+        is_corridor_e = False
 
     # Jalur 3 — Micro-Scalp Post-Migration ($20K–$42K, usia >= 10m → TP $70K):
     # WAJIB sudah lulus migrasi ke DEX (bukan bonding curve mentah), LP >= $8.5K & >= 22% MC, dan non-boosted!
     is_micro_scalp = (
         is_corridor_m
+        and (not is_fresh_grad_ignition)
         and (not is_bonding_curve_dex)
         and (age_minutes >= cfg.min_pair_age_minutes)
         and liq_usd >= 8_500.0
@@ -189,11 +199,11 @@ def evaluate_anti_top(
     )
     is_any_micro = is_micro_scalp or is_fresh_grad_ignition
     is_young_micro_waiting = (
-        is_corridor_m
+        (is_corridor_m or in_fresh_grad_mc_band)
         and (not is_bonding_curve_dex)
         and (not is_fresh_grad_ignition)
         and (age_minutes < cfg.min_pair_age_minutes)
-        and liq_usd >= 8_500.0
+        and liq_usd >= 7_200.0
         and liq_mc_ratio_pct >= 22.0
     )
 
@@ -232,9 +242,9 @@ def evaluate_anti_top(
         elif is_young_micro_waiting:
             corridor_label = "Fresh-Grad Menunggu Konfirmasi Nafas ($20K–$42K <10m butuh Vol5m >= $15K & Buy >= 56%)"
         else:
-            corridor_label = "Micro-Scalp LP Tipis ($20K–$42K wajib LP >= $8.5K & >= 22% MC)"
+            corridor_label = "Micro-Scalp LP Tipis ($20K–$42K wajib LP >= $7.2K J4 / $8.5K J3 & >= 22% MC)"
     elif is_fresh_grad_ignition:
-        corridor_label = "Jalur 4 · Fresh-Grad Ignition ($20K–$42K · 2–9m → TP $70K)"
+        corridor_label = "Jalur 4 · Fresh-Grad Ignition ($20K–$42K · 1–9m → TP $70K)"
     elif is_corridor_d and not corridor_d_qualified:
         corridor_label = "Late-Stage Top (> $390K tanpa Viral Base)"
     elif is_corridor_e and not is_veteran_swing:
@@ -333,13 +343,13 @@ def evaluate_anti_top(
         )
     )
 
-    # 2b. Survival Age Guard (v6.0: >= 10m normal | 6–9m Early Fast-Track J1 | 2–9m Fresh-Grad Ignition J4!)
+    # 2b. Survival Age Guard (v6.1: >= 10m normal | 6–9m Early Fast-Track J1 | 1–9m Fresh-Grad Ignition J4!)
     age_ok = age_minutes >= cfg.min_pair_age_minutes or is_hyper_viral_fasttrack or is_fresh_grad_ignition
     checks.append(
         GateCheck(
             id="survival_age",
             layer="ANTI_TOP",
-            label="Usia Bertahan Pasca-Migrasi (Early-Wave >=10m / J4 Fresh-Grad >=2m)",
+            label="Usia Bertahan Pasca-Migrasi (Early-Wave >=10m / J4 Fresh-Grad 1–9m)",
             passed=age_ok,
             severity="PASS" if age_ok else "WAIT_DIP",
             actual=(
@@ -350,9 +360,9 @@ def evaluate_anti_top(
                     else (" (EARLY FAST-TRACK)" if is_hyper_viral_fasttrack else "")
                 )
             ),
-            threshold=f">= {cfg.min_pair_age_minutes:.0f}m (atau 2–9m J4 Fresh-Grad / 6–9m J1 Fast-Track)",
+            threshold=f">= {cfg.min_pair_age_minutes:.0f}m (atau 1–9m J4 Fresh-Grad / 6–9m J1 Fast-Track)",
             detail=(
-                f"Jalur 4 Fresh-Grad Ignition aktif ({age_minutes:.0f}m pasca-lulus, Vol5m ${pair.vol_m5:,.0f}, Turn5m {vol_m5_turnover_ratio:.2f}x) — wajib LP Lock>=90%, RC<=5, Dev<=1%, >=200H di L1."
+                f"Jalur 4 Fresh-Grad Ignition aktif ({age_minutes:.0f}m pasca-lulus, Vol5m ${pair.vol_m5:,.0f}, Turn5m {vol_m5_turnover_ratio:.2f}x) — wajib LP Lock>=90%, RC<=5, Dev<=1%, >=180H di L1."
                 if is_fresh_grad_ignition
                 else (
                     f"Jalur Cepat Early Fast-Track aktif ({age_minutes:.0f}m, Vol5m ${pair.vol_m5:,.0f}, Vol1h ${pair.vol_h1:,.0f}) — wajib >=400H & 0 risks di L1."
@@ -399,14 +409,14 @@ def evaluate_anti_top(
         12.0
         if is_veteran_swing
         else (
-            22.0
+            135.0
             if is_fresh_grad_ignition
             else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
         )
     )
 
-    # v6.0 Anti-Falling-Knife:
-    # - Jalur 4 Fresh-Grad Ignition ($20K–$42K, 2–9m): WAJIB dorongan hijau aktif 5m [+2.0%..+22%], 1h [-10%..+185%]
+    # v6.1 Anti-Falling-Knife:
+    # - Jalur 4 Fresh-Grad Ignition ($20K–$42K, 1–9m): WAJIB dorongan hijau aktif 5m [+1.5%..+135%], 1h [-15%..+185%]
     # - Jalur 3 Micro-Scalp ($20K–$42K, >=10m): WAJIB pantulan hijau aktif 5m [+1.5%..+20%], 1h [-10%..+140%]
     # - Jalur 2 Veteran Swing: WAJIB aktif hijau terkendali (5m [+0.8%..+12%], 1h [+2.0%..+28%])
     # - Koin biasa: WAJIB 5m >= 0.0% & 1h >= -2.0% (dilarang beli candle merah yang mulai turun!)
@@ -423,8 +433,8 @@ def evaluate_anti_top(
         m5_floor = 0.8
         h1_floor = 2.0
     elif is_fresh_grad_ignition:
-        m5_floor = 2.0
-        h1_floor = -10.0
+        m5_floor = 1.5
+        h1_floor = -15.0
     elif is_micro_scalp:
         m5_floor = 1.5
         h1_floor = -10.0
@@ -494,12 +504,12 @@ def evaluate_anti_top(
         )
     )
 
-    # 4. Likuiditas Minimum & Rasio LP/MC (J4 >= $9K | J3 >= $8.5K & >= 22% MC | J2 Veteran >= $80K & >= 4.5% MC)
+    # 4. Likuiditas Minimum & Rasio LP/MC (J4 >= $7.2K | J3 >= $8.5K & >= 22% MC | J2 Veteran >= $80K & >= 4.5% MC)
     min_liq_req = (
         80_000.0
         if is_veteran_swing
         else (
-            9_000.0
+            7_200.0
             if is_fresh_grad_ignition
             else (8_500.0 if is_micro_scalp else (40_000.0 if is_corridor_d else cfg.min_liquidity_usd))
         )
