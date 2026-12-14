@@ -3888,6 +3888,212 @@ def test_v63_dynamic_api_urls_ssrf_guard_and_failover() -> None:
     asyncio.run(_run_async_checks())
 
 
+def test_v64_weth_quote_etch_discovery_and_early_long_breath_climber() -> None:
+    """
+    v6.4 — WETH Hard-Quote, Non-SOL Etchy/WBTC Discovery, Refined Faktor 1 & Early Long-Breath ("Nafas Panjang Awal"):
+      1) $EPEP (Raydium CPMM WETH) di fase awal $48K (sebelum puncak $163K) dengan LP tebal 29.6% MC, 0 boost,
+         sosmed terverifikasi, Vol5m $3.5K & accel 1.6x -> LOLOS hard_quote_mint=WETH, L2A Early Long-Breath, ENTRY_READY!
+      2) $BCAT (PumpSwap WBTC ...ETCH) di fase bangun awal $32K (sebelum puncak $487K) dengan Vol5m $2.9K,
+         Vol1h $17K, accel 2.05x, LP $15K (46.9% MC) -> LOLOS Micro-Scalp Early Long-Breath & ENTRY_READY!
+      3) Faktor 1 Refined: jaringan transfer organik kecil < 6% (3 jaringan = 3.8% seperti $BCAT) tidak kena false-veto,
+         namun jaringan insider berat >= 6% (2 jaringan = 9.0%) tetap WAJIB HARD VETO!
+      4) Pengaman negatif tetap utuh: $BCAT telat di puncak ($250K, 24h +2567%), koin sekarat (accel 0.7x),
+         Paid Boost, dan fake quote mint tetap WAJIB DITOLAK!
+    """
+    from dataclasses import replace
+    from bot.config import ORGANIC_FEED_SOURCES, VERIFIED_HARD_QUOTE_MINTS
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+
+    WETH_MINT = "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs"
+    WBTC_MINT = "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh"
+    assert VERIFIED_HARD_QUOTE_MINTS.get(WETH_MINT) == "WETH"
+    assert "dex_etch" in ORGANIC_FEED_SOURCES
+
+    cfg = BotConfig()
+    now_ms = 1_798_500_000_000
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(GateCheck("jup_rt", "EXECUTION", "RT", True, "PASS", "-2.4%", "<=4.5%", "OK"),),
+        round_trip_loss_01_sol_pct=2.4,
+        depth_loss_1_sol_pct=7.2,
+        buy_impact_01_sol_pct=0.9,
+        sell_impact_01_sol_pct=1.5,
+    )
+
+    # 1. $EPEP (WETH quote, fase awal $48K sebelum reli ke $163K)
+    epep_early = _make_pair(
+        mint="6dULNa8LGuqRSbK4A3Vjn97ei47hTrM67nKb5UrMhkHS",
+        pair_address="9udk56GdsXf97Yfvmc5S1mEyoF98ckD6CP31FitGqj5k",
+        dex_id="raydium",
+        symbol="EPEP",
+        name="EPEP",
+        quote_mint=WETH_MINT,
+        quote_symbol="WETH",
+        market_cap=48_000.0,
+        liquidity_usd=14_200.0,   # 29.6% MC >= 22%
+        vol_m5=3_500.0,           # accel = 3500 / (26000/12) = 1.62x >= 1.25x
+        vol_h1=26_000.0,          # Turn1h = 0.54x >= 0.35x
+        vol_h6=42_000.0,
+        vol_h24=42_000.0,
+        buys_m5=46,
+        sells_m5=32,              # 78 tx -> $44.9/tx, 59.0% buy
+        buys_h1=360,
+        sells_h1=260,             # 620 tx -> $41.9/tx, 58.1% buy
+        buys_h6=520,
+        sells_h6=410,
+        buys_h24=520,
+        sells_h24=410,
+        price_change_m5=6.5,
+        price_change_h1=28.0,
+        price_change_h6=55.0,
+        price_change_h24=95.0,
+        pool_count=1,
+        is_boosted=False,
+        has_socials=True,
+        social_count=2,
+        has_website=True,
+        pair_created_at_ms=now_ms - 95 * 60_000,
+        feed_sources=("dex_raydium", "jup_organic_1h"),
+    )
+    epep_rc = _clean_rugcheck()
+    epep_rc["score_normalised"] = 1
+    epep_rc["risks"] = []
+    epep_rc["totalHolders"] = 380
+    epep_rc["markets"] = [
+        {
+            "marketType": "raydium_cpmm",
+            "pubkey": "9udk56GdsXf97Yfvmc5S1mEyoF98ckD6CP31FitGqj5k",
+            "lp": {
+                "baseMint": "6dULNa8LGuqRSbK4A3Vjn97ei47hTrM67nKb5UrMhkHS",
+                "quoteMint": WETH_MINT,
+                "baseUSD": 7_100.0,
+                "quoteUSD": 7_100.0,
+                "lpLockedPct": 100.0,
+                "lpLockedUSD": 14_200.0,
+            },
+        }
+    ]
+    at_epep = evaluate_anti_top(epep_early, cfg, now_ms=now_ms)
+    sec_epep = evaluate_security(epep_early, epep_rc, now_ms=now_ms)
+    audit_epep = score_and_finalize(epep_early, sec_epep, at_epep, exec_ok, cfg)
+    assert at_epep.passed, f"EPEP early L2A failed: {[c.detail for c in at_epep.checks if not c.passed]}"
+    assert sec_epep.passed, f"EPEP early L1 failed: {[c.detail for c in sec_epep.checks if not c.passed]}"
+    assert sec_epep.hard_quote_symbol == "WETH"
+    assert audit_epep.verdict == "ENTRY_READY"
+
+    # 2. $BCAT (WBTC quote ...ETCH, bangun awal di $32K sebelum reli ke $487K)
+    bcat_early = _make_pair(
+        mint="BfYb7sdw9kLajKh4iRdtD4LT2bGgjN5k2MV7mPJ1ETCH",
+        pair_address="D7CrHftnEq3JtXpjYy3LecWYaDp514vEEH7NUUnpxay9",
+        dex_id="pumpswap",
+        symbol="BCAT",
+        name="Bitcoin Cat",
+        quote_mint=WBTC_MINT,
+        quote_symbol="WBTC",
+        market_cap=32_000.0,
+        liquidity_usd=15_000.0,   # 46.9% MC >= 22%
+        vol_m5=2_900.0,           # accel = 2900 / (17000/12) = 2.05x >= 1.25x
+        vol_h1=17_000.0,          # Turn1h = 0.53x >= 0.40x
+        vol_h6=24_000.0,
+        vol_h24=28_000.0,
+        buys_m5=36,
+        sells_m5=24,              # 60 tx -> $48.3/tx, 60.0% buy
+        buys_h1=210,
+        sells_h1=150,             # 360 tx -> $47.2/tx, 58.3% buy
+        buys_h6=320,
+        sells_h6=260,
+        buys_h24=380,
+        sells_h24=310,
+        price_change_m5=5.2,
+        price_change_h1=32.0,
+        price_change_h6=85.0,
+        price_change_h24=180.0,
+        pool_count=1,
+        is_boosted=False,
+        has_socials=True,
+        social_count=2,
+        has_website=True,
+        pair_created_at_ms=now_ms - 48 * 60 * 60_000,
+        feed_sources=("dex_etch", "jup_organic_1h"),
+    )
+    bcat_rc = _clean_rugcheck()
+    bcat_rc["score_normalised"] = 1
+    bcat_rc["risks"] = []
+    bcat_rc["totalHolders"] = 290
+    bcat_rc["graphInsidersDetected"] = 20
+    bcat_rc["insiderNetworks"] = [
+        {"id": "net1", "totalPct": 1.6},
+        {"id": "net2", "totalPct": 1.2},
+        {"id": "net3", "totalPct": 1.0},  # total 3.8% < 6.0% (benign transfer graph)
+    ]
+    bcat_rc["markets"] = [
+        {
+            "marketType": "pump_fun_amm",
+            "pubkey": "D7CrHftnEq3JtXpjYy3LecWYaDp514vEEH7NUUnpxay9",
+            "lp": {
+                "baseMint": "BfYb7sdw9kLajKh4iRdtD4LT2bGgjN5k2MV7mPJ1ETCH",
+                "quoteMint": WBTC_MINT,
+                "baseUSD": 7_500.0,
+                "quoteUSD": 7_500.0,
+                "lpLockedPct": 100.0,
+                "lpLockedUSD": 15_000.0,
+            },
+        }
+    ]
+    at_bcat = evaluate_anti_top(bcat_early, cfg, now_ms=now_ms)
+    sec_bcat = evaluate_security(bcat_early, bcat_rc, now_ms=now_ms, require_micro_scalp=at_bcat.is_micro_scalp)
+    audit_bcat = score_and_finalize(bcat_early, sec_bcat, at_bcat, exec_ok, cfg)
+    assert at_bcat.passed, f"BCAT early L2A failed: {[c.detail for c in at_bcat.checks if not c.passed]}"
+    assert at_bcat.is_micro_scalp is True
+    assert sec_bcat.passed, f"BCAT early L1 failed: {[c.detail for c in sec_bcat.checks if not c.passed]}"
+    assert audit_bcat.verdict == "ENTRY_READY"
+
+    # 3. Faktor 1 Refined: 3 jaringan kecil (3.8%) TIDAK false-veto, tapi 2 jaringan berat (9.0%) WAJIB VETO!
+    sec_fg_benign = evaluate_security(bcat_early, bcat_rc, now_ms=now_ms, require_fresh_grad=True)
+    assert any(c.id == "fresh_grad_bundle_guard" and c.passed for c in sec_fg_benign.checks)
+
+    heavy_insider_rc = {
+        **bcat_rc,
+        "insiderNetworks": [
+            {"id": "net1", "totalPct": 5.0},
+            {"id": "net2", "totalPct": 4.0},  # total 9.0% >= 6.0% -> VETO!
+        ],
+    }
+    sec_fg_heavy = evaluate_security(bcat_early, heavy_insider_rc, now_ms=now_ms, require_fresh_grad=True)
+    assert not sec_fg_heavy.passed
+    assert any(c.id == "fresh_grad_bundle_guard" and not c.passed for c in sec_fg_heavy.checks)
+
+    # 4. Pengaman Negatif: late parabolic top, dying low-accel, Paid Boost, dan fake quote WAJIB DITOLAK!
+    bcat_late_top = replace(
+        bcat_early,
+        market_cap=250_000.0,
+        liquidity_usd=45_000.0,
+        price_change_h6=650.0,
+        price_change_h24=2567.0,
+    )
+    at_late = evaluate_anti_top(bcat_late_top, cfg, now_ms=now_ms)
+    assert not at_late.passed
+    assert any(c.id == "pre_ath_extension" and not c.passed for c in at_late.checks)
+
+    dying_low_accel = replace(bcat_early, vol_m5=2_600.0, vol_h1=45_000.0)  # accel = 0.69x < 1.15x
+    at_dying = evaluate_anti_top(dying_low_accel, cfg, now_ms=now_ms)
+    assert not at_dying.passed
+    assert any(c.id == "orderflow_quality" and not c.passed for c in at_dying.checks)
+
+    boosted_early = replace(bcat_early, is_boosted=True)
+    at_boosted = evaluate_anti_top(boosted_early, cfg, now_ms=now_ms)
+    assert not at_boosted.passed
+    assert any(c.id == "paid_boost_guard" and not c.passed for c in at_boosted.checks)
+
+    fake_quote = replace(epep_early, quote_mint="FakeQuoteMint1111111111111111111111111111111", quote_symbol="WETH")
+    sec_fake = evaluate_security(fake_quote, epep_rc, now_ms=now_ms)
+    assert not sec_fake.passed
+    assert any(c.id == "hard_quote_mint" and not c.passed for c in sec_fake.checks)
+
+
+
 
 
 

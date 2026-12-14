@@ -618,11 +618,40 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
         !megaHypeCommunityBoostOk &&
         !(volM5 >= 25_000 && buyRatio5mPctEarly >= 55.0 && pM5 >= 2.0)));
   const isAgedCoin = !isVeteranSwing && !isMegaHypeConviction && !isMicroBand && ageMinutes >= 720;
+  const isEarlyLongBreath =
+    !isVeteranSwing &&
+    !isMegaHypeConviction &&
+    !isFreshGradIgnition &&
+    !isBondingCurveDex &&
+    ageMinutes >= 10 &&
+    spotMc >= 20_000 &&
+    spotMc <= 92_000 &&
+    !isBoosted &&
+    hasCommunityPresence &&
+    liqUsd >= 9_000 &&
+    liqMcRatioPct >= 22.0 &&
+    pM5 >= 1.5 &&
+    pM5 <= 18.0 &&
+    pH1 >= 2.0 &&
+    pH1 <= 65.0 &&
+    pH6 <= 120.0 &&
+    pH24 <= 250.0 &&
+    volM5 >= 2_500 &&
+    volAccelRatio >= 1.25 &&
+    volH1 >= (isMicroScalp ? 15_000 : 22_000) &&
+    turnoverH1Ratio >= (isMicroScalp ? 0.4 : 0.35) &&
+    buyRatio5mPctEarly >= 56.0 &&
+    buyRatio1hPctEarly >= 55.0 &&
+    (ageMinutes < 360 || buyRatio6hPctEarly >= 50.0) &&
+    avgTicketM5Usd >= 30.0 &&
+    (totalTxH1 === 0 || avgTicketH1Usd >= 24.0) &&
+    totalTxM5 >= 10;
   const isSteadyOrganicClimber =
     !isVeteranSwing &&
     !isMegaHypeConviction &&
     !isMicroBand &&
     !isAgedCoin &&
+    !isEarlyLongBreath &&
     ageMinutes >= 45 &&
     spotMc <= 145_000 &&
     volM5 >= 4_500 &&
@@ -637,6 +666,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !isMegaHypeConviction &&
     !isMicroBand &&
     !isAgedCoin &&
+    !isEarlyLongBreath &&
     !isSteadyOrganicClimber &&
     ageMinutes < 30 &&
     spotMc <= 150_000;
@@ -647,10 +677,14 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 2_500
     : isFreshGradIgnition
     ? 15_000
+    : isMicroScalp && isEarlyLongBreath
+    ? 2_500
     : isMicroScalp
     ? 3_500
     : isAgedCoin
     ? 2_000
+    : isEarlyLongBreath
+    ? 2_500
     : isSteadyOrganicClimber
     ? 4_500
     : 8_000;
@@ -660,10 +694,14 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 18_000
     : isFreshGradIgnition
     ? 15_000
+    : isMicroScalp && isEarlyLongBreath
+    ? 15_000
     : isMicroScalp
     ? 22_000
     : isAgedCoin
     ? 12_000
+    : isEarlyLongBreath
+    ? 22_000
     : isSteadyOrganicClimber
     ? 45_000
     : isEarlySub30m
@@ -675,10 +713,14 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 0.004
     : isFreshGradIgnition
     ? 0.45
+    : isMicroScalp && isEarlyLongBreath
+    ? 0.4
     : isMicroScalp
     ? 0.65
     : isAgedCoin
     ? 0.15
+    : isEarlyLongBreath
+    ? 0.35
     : isSteadyOrganicClimber
     ? 0.7
     : isEarlySub30m

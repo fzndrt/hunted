@@ -625,6 +625,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     dsPump,
     dsMet,
     dsRay,
+    dsEtch,
     dsCto,
     dsProfiles,
     jupOrganic5m,
@@ -643,6 +644,10 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     ),
     fetchJsonWithTimeout<{ pairs?: DexPairLike[] }>(
       'https://api.dexscreener.com/latest/dex/search?q=raydium',
+      4000
+    ),
+    fetchJsonWithTimeout<{ pairs?: DexPairLike[] }>(
+      'https://api.dexscreener.com/latest/dex/search?q=ETCH',
       4000
     ),
     fetchJsonWithTimeout<Array<{ chainId?: string; tokenAddress?: string }>>(
@@ -721,6 +726,28 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
       }
     }
     feedNotes.push(`${label}: ${added} mints`);
+  }
+
+  if (Array.isArray(dsEtch?.pairs)) {
+    let added = 0;
+    for (const p of dsEtch.pairs) {
+      if (String(p.chainId ?? '').toLowerCase() !== 'solana') continue;
+      const dexId = String(p.dexId ?? '').trim().toLowerCase();
+      const qAddr = String(p.quoteToken?.address ?? '').trim();
+      const liqUsd = Number(p.liquidity?.usd) || 0;
+      const mint = String(p.baseToken?.address ?? '').trim();
+      if (
+        !BONDING_CURVE_DEX_IDS.has(dexId) &&
+        Boolean(VERIFIED_HARD_QUOTE_MINTS[qAddr]) &&
+        liqUsd >= 7_000 &&
+        isValidSolanaMint(mint) &&
+        !VERIFIED_HARD_QUOTE_MINTS[mint]
+      ) {
+        recordMint(mint, 2);
+        added++;
+      }
+    }
+    feedNotes.push(`DexScreener Etchy/WBTC: ${added} mints`);
   }
 
   for (const [arr, label, weight] of [

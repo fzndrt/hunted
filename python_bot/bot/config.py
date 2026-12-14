@@ -25,6 +25,7 @@ VERIFIED_HARD_QUOTE_MINTS: dict[str, str] = {
     "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": "USDT",
     "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh": "WBTC",
     "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij": "cbBTC",
+    "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs": "WETH",
     "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB": "USD1",
     "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn": "PUMP",
 }
@@ -76,6 +77,7 @@ ORGANIC_FEED_SOURCES: frozenset[str] = frozenset(
         "dex_pumpswap",
         "dex_meteora",
         "dex_raydium",
+        "dex_etch",
         "dex_community_takeovers",
         "dex_token_profiles",
     }

@@ -631,13 +631,43 @@ def evaluate_anti_top(
         or (pair.vol_h1 >= 12_000.0 and vol_h1_share_24h_pct >= 25.0)
     )
 
-    # 6. LIVE DEMAND VELOCITY (v6.2 Penta-Track: J5 Mega-Hype + J4 Fresh-Grad + J3 Micro-Scalp + J1 Micro-Cap + J2 Veteran)
+    # 6. LIVE DEMAND VELOCITY (v6.4 Penta-Track + Early Long-Breath Organic Climber $20K–$92K)
     is_aged_wakeup = (not is_mega_hype_conviction) and (not is_veteran_swing) and (not is_any_micro) and age_minutes >= 720.0 and has_volume_wakeup
+    # v6.4 Early Long-Breath ("Nafas Panjang Masuk di Awal" $20K–$92K sebelum kenaikan tinggi, mis. $BCAT & $EPEP awal):
+    # Wajib 100% non-boosted, komunitas/sosmed terverifikasi, LP tebal (>= $9K & >= 22% MC), candle awal tenang (belum parabolik),
+    # volume 5m aktif berakselerasi (>= 1.25x), dominasi buyer kuat (>= 56% 5m & >= 55% 1h), dan tiket riil (>= $30/tx anti wash-bot).
+    is_early_long_breath = (
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
+        and (not is_fresh_grad_ignition)
+        and (not is_bonding_curve_dex)
+        and age_minutes >= cfg.min_pair_age_minutes
+        and 20_000.0 <= spot_mc <= 92_000.0
+        and (not pair.is_boosted)
+        and (pair.has_socials or pair.has_website)
+        and liq_usd >= 9_000.0
+        and liq_mc_ratio_pct >= 22.0
+        and 1.5 <= p_m5 <= 18.0
+        and 2.0 <= p_h1 <= 65.0
+        and p_h6 <= 120.0
+        and p_h24 <= 250.0
+        and pair.vol_m5 >= 2_500.0
+        and vol_m5_accel_ratio >= 1.25
+        and pair.vol_h1 >= (15_000.0 if is_micro_scalp else 22_000.0)
+        and turnover_h1_ratio >= (0.40 if is_micro_scalp else 0.35)
+        and buy_ratio_5m >= 56.0
+        and buy_ratio_1h >= 55.0
+        and (age_minutes < 360.0 or buy_ratio_6h >= 50.0)
+        and avg_ticket_5m >= 30.0
+        and (tx_1h == 0 or avg_ticket_1h >= 24.0)
+        and tx_5m >= 10
+    )
     is_steady_organic_climber = (
         (not is_mega_hype_conviction)
         and (not is_veteran_swing)
         and (not is_any_micro)
         and (not is_aged_wakeup)
+        and (not is_early_long_breath)
         and age_minutes >= 45.0
         and spot_mc <= 145_000.0
         and pair.vol_m5 >= 4_500.0
@@ -660,6 +690,10 @@ def evaluate_anti_top(
         req_vol_m5 = 15_000.0
         req_vol_h1 = 15_000.0
         req_turnover_h1 = 0.45
+    elif is_micro_scalp and is_early_long_breath:
+        req_vol_m5 = 2_500.0
+        req_vol_h1 = 15_000.0
+        req_turnover_h1 = 0.40
     elif is_micro_scalp:
         req_vol_m5 = 3_500.0
         req_vol_h1 = 22_000.0
@@ -668,6 +702,10 @@ def evaluate_anti_top(
         req_vol_m5 = 2_000.0
         req_vol_h1 = 12_000.0
         req_turnover_h1 = 0.15
+    elif is_early_long_breath:
+        req_vol_m5 = 2_500.0
+        req_vol_h1 = 22_000.0
+        req_turnover_h1 = 0.35
     elif is_steady_organic_climber:
         req_vol_m5 = 4_500.0
         req_vol_h1 = 45_000.0

@@ -202,7 +202,16 @@ async def run_scan_cycle(
             or (6.0 <= age_m < cfg.min_pair_age_minutes and p.vol_m5 >= 25_000.0 and p.vol_h1 >= 90_000.0)
         ) else 0
         has_live_vol = 1 if (
-            p.vol_m5 >= 4_500.0 or (age_m >= 720.0 and p.vol_m5 >= 1_800.0)
+            p.vol_m5 >= 4_500.0
+            or (age_m >= 720.0 and p.vol_m5 >= 1_800.0)
+            or (
+                20_000.0 <= p.market_cap <= 92_000.0
+                and p.vol_m5 >= 2_500.0
+                and p.liquidity_usd >= 9_000.0
+                and (p.has_socials or p.has_website)
+                and (not p.is_boosted)
+                and p.price_change_h24 <= 250.0
+            )
         ) else 0
         early_wave_bonus = (
             28_000.0
@@ -226,6 +235,7 @@ async def run_scan_cycle(
 
     # Jalur 4 (Fresh-Grad Ignition 1–9m) & Jalur 3 (Micro-Scalp >=10m, $20K–$42K → TP $70K):
     # Fresh-Grad (Vol5m >= $15K, usia 1–9m, LP >= $7.2K & >= 22% MC) diprioritaskan paling depan agar $BEAT/$TWO/$Jiew langsung diaudit!
+    # v6.4: Sertakan Early Long-Breath Organic Climber (Vol5m >= $2.5K, LP >= $9K, sosmed terverifikasi, 24h <= +250%) agar $BCAT/$EPEP tertangkap sejak awal!
     micro_scalp_pool = [
         p
         for p in candidates
@@ -235,7 +245,15 @@ async def run_scan_cycle(
             and (p.liquidity_usd / max(1.0, p.market_cap)) >= 0.22
             and p.dex_id.strip().lower() not in BONDING_CURVE_DEX_IDS
             and (not p.is_boosted)
-            and p.vol_m5 >= 3_000.0
+            and (
+                p.vol_m5 >= 3_000.0
+                or (
+                    p.vol_m5 >= 2_500.0
+                    and p.liquidity_usd >= 9_000.0
+                    and (p.has_socials or p.has_website)
+                    and p.price_change_h24 <= 250.0
+                )
+            )
             and p.price_change_m5 >= 1.0
         )
     ]

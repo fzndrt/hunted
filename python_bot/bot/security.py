@@ -577,7 +577,7 @@ def evaluate_security(
             passed=hard_quote_ok,
             severity="PASS" if hard_quote_ok else "VETO",
             actual=f"{quote_symbol} ({pair.quote_mint[:6]}…)" if quote_symbol else f"UNVERIFIED ({pair.quote_symbol})",
-            threshold="Mint resmi: SOL/USDC/USDT/WBTC/cbBTC/USD1/PUMP",
+            threshold="Mint resmi: SOL/USDC/USDT/WBTC/cbBTC/WETH/USD1/PUMP",
             detail=(
                 f"Kolam dipasangkan dengan kontrak {quote_symbol} terverifikasi."
                 if hard_quote_ok
@@ -1141,7 +1141,11 @@ def evaluate_security(
             else None
         )
         bot_holders_bad = bot_holders_pct is not None and bot_holders_pct > 25.0
-        graph_cluster_bad = graph_insiders > 0 and (bundle_insider_pct > 8.0 or insider_networks_count >= 2)
+        # v6.4 Precision: Hindari false-veto pada jaringan transfer organik kecil < 6% (mis. $BCAT 3.8%, $CHESHIRE 4.4%),
+        # namun tetap VETO keras jika multi-network >= 6%, graph insider > 8%, total > 15%, atau ada dompet kembar Jito!
+        graph_cluster_bad = graph_insiders > 0 and (
+            bundle_insider_pct > 8.0 or (insider_networks_count >= 2 and bundle_insider_pct >= 6.0)
+        )
         bundle_ok = (
             bundle_insider_pct <= 15.0
             and (not graph_cluster_bad)

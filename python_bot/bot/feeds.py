@@ -435,6 +435,7 @@ async def discover_solana_candidates(
         ("dex_pumpswap", dex_bases, "/latest/dex/search?q=pumpswap", ""),
         ("dex_meteora", dex_bases, "/latest/dex/search?q=meteora", ""),
         ("dex_raydium", dex_bases, "/latest/dex/search?q=raydium", ""),
+        ("dex_etch", dex_bases, "/latest/dex/search?q=ETCH", ""),
         ("dex_community_takeovers", dex_bases, "/community-takeovers/latest/v1", ""),
         ("dex_token_profiles", dex_bases, "/token-profiles/latest/v1", ""),
         ("jup_organic_5m", jup_bases, "/tokens/v2/toporganicscore/5m?limit=50", jup_key),
@@ -493,6 +494,19 @@ async def discover_solana_candidates(
         if key in {"dex_pumpswap", "dex_meteora", "dex_raydium"} and isinstance(payload, dict):
             for p in payload.get("pairs") or []:
                 if str(p.get("chainId") or "").lower() == "solana":
+                    add_mint(str((p.get("baseToken") or {}).get("address") or ""), key)
+        elif key == "dex_etch" and isinstance(payload, dict):
+            for p in payload.get("pairs") or []:
+                if str(p.get("chainId") or "").lower() != "solana":
+                    continue
+                dex_id_str = str(p.get("dexId") or "").strip().lower()
+                q_addr = str((p.get("quoteToken") or {}).get("address") or "").strip()
+                liq_val = _safe_float((p.get("liquidity") or {}).get("usd"))
+                if (
+                    dex_id_str not in BONDING_CURVE_DEX_IDS
+                    and q_addr in VERIFIED_HARD_QUOTE_MINTS
+                    and liq_val >= 7_000.0
+                ):
                     add_mint(str((p.get("baseToken") or {}).get("address") or ""), key)
         elif key in {"dex_community_takeovers", "dex_token_profiles"} and isinstance(payload, list):
             sol_seen = 0

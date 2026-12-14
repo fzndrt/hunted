@@ -179,7 +179,7 @@ export function evaluateSecurityLayer(
     actual: hardQuoteVerified
       ? `${hardQuoteSymbol} (${quoteMint.slice(0, 6)}...)`
       : `Unverified (${pair.quoteToken?.symbol ?? 'UNKNOWN'})`,
-    threshold: 'Strict SOL/USDC/USDT/WBTC/cbBTC/USD1/PUMP mint',
+    threshold: 'Strict SOL/USDC/USDT/WBTC/cbBTC/WETH/USD1/PUMP mint',
     detail: hardQuoteVerified
       ? 'Pool berpasangan dengan aset likuid terverifikasi (berdasarkan alamat mint, bukan nama ticker).'
       : 'Quote token tidak termasuk daftar mint resmi. Rawan kolam likuiditas palsu.',
@@ -716,7 +716,8 @@ export function evaluateSecurityLayer(
         ? jupToken.audit.botHoldersPercentage
         : null;
     const botHoldersBad = botHoldersPct !== null && botHoldersPct > 25;
-    const graphClusterBad = graphInsiders > 0 && (bundleInsiderPct > 8 || insiderNetworks.length >= 2);
+    const graphClusterBad =
+      graphInsiders > 0 && (bundleInsiderPct > 8 || (insiderNetworks.length >= 2 && bundleInsiderPct >= 6));
     const bundleOk =
       bundleInsiderPct <= 15 && !graphClusterBad && !twinBundleDetected && !botHoldersBad;
 
