@@ -105,6 +105,18 @@ class SecurityResult:
     active_markets_count: int = 1
     clean_viral_pareto: bool = False
     mc_per_holder_usd: float = 0.0
+    # v6.3 Jalur 4 — 6-Factor Anti-Dump Telemetry
+    bundle_insider_pct: float = 0.0
+    dev_mints: Optional[int] = None
+    dev_migrations: Optional[int] = None
+    organic_score: Optional[float] = None
+    num_organic_buyers_5m: Optional[int] = None
+    num_net_buyers_5m: Optional[int] = None
+    num_traders_5m: Optional[int] = None
+    fresh_wallet_cluster_pct: Optional[float] = None
+    healthy_wallets_count: Optional[int] = None
+    social_dna_verified: bool = False
+    fresh_grad_6factor_passed: bool = False
 
 
 @dataclass(frozen=True)

@@ -20,7 +20,13 @@ from .models import (
     StructureResult,
 )
 from .scoring import score_and_finalize
-from .security import evaluate_security, fetch_rugcheck_report
+from .security import (
+    evaluate_security,
+    extract_top_pure_holder_owners,
+    fetch_jupiter_token_v2,
+    fetch_rugcheck_report,
+    fetch_top_holder_sol_balances,
+)
 from .structure import fetch_and_evaluate_structure
 
 
@@ -91,9 +97,24 @@ async def audit_pair(
         execution = _skipped_execution_result("Dilewati karena ditolak pada Layer 2 Anti-Top.")
         return score_and_finalize(pair, security, anti_top, execution, cfg, structure=None)
 
-    rugcheck = await fetch_rugcheck_report(
-        client, pair.mint, pair=pair, solana_rpc_url=cfg.solana_rpc_url
-    )
+    jup_token = None
+    holder_sol_balances = None
+    if anti_top.is_fresh_grad_ignition:
+        # v6.3 Jalur 4 (6-Factor Anti-Dump): tarik RugCheck + Jupiter Token v2 paralel, lalu batch RPC saldo SOL Top Holders
+        rugcheck, jup_token = await asyncio.gather(
+            fetch_rugcheck_report(client, pair.mint, pair=pair, solana_rpc_url=cfg.solana_rpc_url, cfg=cfg),
+            fetch_jupiter_token_v2(client, pair.mint, cfg=cfg),
+        )
+        top_owners = extract_top_pure_holder_owners(rugcheck, pair=pair, limit=10)
+        if len(top_owners) >= 4:
+            holder_sol_balances = await fetch_top_holder_sol_balances(
+                client, top_owners, rpc_url=cfg.solana_rpc_url, rpc_urls=cfg.solana_rpc_urls()
+            )
+    else:
+        rugcheck = await fetch_rugcheck_report(
+            client, pair.mint, pair=pair, solana_rpc_url=cfg.solana_rpc_url, cfg=cfg
+        )
+
     security = evaluate_security(
         pair,
         rugcheck,
@@ -103,6 +124,8 @@ async def audit_pair(
         require_micro_scalp=anti_top.is_micro_scalp,
         require_fresh_grad=anti_top.is_fresh_grad_ignition,
         require_mega_hype=anti_top.is_mega_hype_conviction,
+        jup_token=jup_token,
+        holder_sol_balances=holder_sol_balances,
     )
 
     # Layer 2B: Verifikasi Struktur Candle OHLCV asli (Anti-Pucuk Blow-Off & Klasifikasi Konsolidasi Harian)
@@ -138,7 +161,7 @@ async def audit_pair(
 async def inspect_mint(
     client: httpx.AsyncClient, mint: str, cfg: BotConfig
 ) -> Optional[AuditResult]:
-    pair = await fetch_pair_for_mint(client, mint, feed_sources=("manual_inspect",))
+    pair = await fetch_pair_for_mint(client, mint, feed_sources=("manual_inspect",), cfg=cfg)
     if not pair:
         return None
     return await audit_pair(client, pair, cfg, always_run_jupiter=True)
@@ -153,7 +176,7 @@ async def run_scan_cycle(
     from .config import ORGANIC_FEED_SOURCES
 
     candidates, feed_notes = await discover_solana_candidates(
-        client, max_candidates=75, watchlist_mints=watchlist_mints
+        client, max_candidates=75, watchlist_mints=watchlist_mints, cfg=cfg
     )
     now_ms = int(time.time() * 1000)
 

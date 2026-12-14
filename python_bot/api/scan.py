@@ -57,7 +57,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
     alert_diagnostics: list[dict] = []
 
     async with httpx.AsyncClient(
-        headers={"User-Agent": "CorridorDeskVercel/6.2"},
+        headers={"User-Agent": "CorridorDeskVercel/6.3"},
         follow_redirects=False,
     ) as client:
         # 1. Tarik Watchlist Auto-Rescan (koin lolos L1 Security yang sempat WAIT_DIP 2 jam terakhir)
@@ -143,7 +143,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
         # 3. Jalankan Exit Guard untuk seluruh posisi aktif dalam invocation yang sama
         positions = await store.list_positions()
         for pos in positions:
-            live_pair = await fetch_pair_for_mint(client, pos.mint, ("exit_guard",))
+            live_pair = await fetch_pair_for_mint(client, pos.mint, ("exit_guard",), cfg=cfg)
             if not live_pair:
                 continue
             exits_checked += 1
@@ -165,7 +165,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
 
     return {
         "ok": True,
-        "engine_version": "6.2",
+        "engine_version": "6.3",
         "storage_mode": getattr(store, "mode", "sqlite"),
         "telegram_enabled": tg.enabled,
         "telegram_last_error": tg.last_error or None,

@@ -7,6 +7,7 @@ from typing import Any, Optional
 import httpx
 
 from .config import (
+    BotConfig,
     ORGANIC_FEED_SOURCES,
     SOL_MINT,
     VERIFIED_HARD_QUOTE_MINTS,
@@ -194,9 +195,14 @@ def pick_best_solana_pair(
     )
 
 
-async def _get_json(client: httpx.AsyncClient, url: str) -> Any:
+async def _get_json(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: Optional[dict[str, str]] = None,
+    timeout: float = 4.5,
+) -> Any:
     try:
-        resp = await client.get(url, timeout=4.5)
+        resp = await client.get(url, headers=headers or {}, timeout=timeout)
         if resp.status_code != 200:
             return None
         return resp.json()
@@ -204,13 +210,32 @@ async def _get_json(client: httpx.AsyncClient, url: str) -> Any:
         return None
 
 
+async def _get_json_multi(
+    client: httpx.AsyncClient,
+    base_urls: tuple[str, ...],
+    path: str,
+    api_key: str = "",
+    timeout: float = 4.5,
+) -> Any:
+    """Coba beberapa base URL secara berurutan agar otomatis failover jika domain utama error/berubah."""
+    for base in base_urls:
+        headers = {"x-api-key": api_key} if (api_key and "lite-api.jup.ag" not in base) else {}
+        data = await _get_json(
+            client, f"{base.rstrip('/')}{path}", headers=headers, timeout=timeout
+        )
+        if data is not None:
+            return data
+    return None
+
+
 async def fetch_live_sol_price_usd(
-    client: httpx.AsyncClient, fallback_usd: float = 160.0
+    client: httpx.AsyncClient,
+    fallback_usd: float = 160.0,
+    cfg: Optional[BotConfig] = None,
 ) -> float:
     """Ambil harga SOL/USD dinamis (mengganti harga hardcoded di versi lama)."""
-    data = await _get_json(
-        client, f"https://api.dexscreener.com/tokens/v1/solana/{SOL_MINT}"
-    )
+    dex_bases = cfg.dexscreener_base_urls() if cfg is not None else ("https://api.dexscreener.com",)
+    data = await _get_json_multi(client, dex_bases, f"/tokens/v1/solana/{SOL_MINT}")
     if isinstance(data, list):
         for pair in data:
             q = (pair.get("quoteToken") or {}).get("symbol", "")
@@ -222,22 +247,22 @@ async def fetch_live_sol_price_usd(
 
 
 async def fetch_pair_for_mint(
-    client: httpx.AsyncClient, mint: str, feed_sources: tuple[str, ...] = ("manual",)
+    client: httpx.AsyncClient,
+    mint: str,
+    feed_sources: tuple[str, ...] = ("manual",),
+    cfg: Optional[BotConfig] = None,
 ) -> Optional[PairSnapshot]:
     if not is_valid_solana_mint(mint):
         return None
-    v1_data = await _get_json(
-        client, f"https://api.dexscreener.com/tokens/v1/solana/{mint}"
-    )
+    dex_bases = cfg.dexscreener_base_urls() if cfg is not None else ("https://api.dexscreener.com",)
+    v1_data = await _get_json_multi(client, dex_bases, f"/tokens/v1/solana/{mint}")
     v1_pairs = v1_data if isinstance(v1_data, list) else []
     best = pick_best_solana_pair(v1_pairs, mint, feed_sources=feed_sources)
 
     # v5.7/v5.8 Fix: Endpoint /tokens/v1/solana/ sering gagal mengindeks pool lulusan Meteora DAMM-v2
     # atau memotong daftar pool tambahan (hanya mengembalikan 1 pair). Fallback otomatis ke /latest/dex/tokens/!
     if _needs_latest_dex_fallback(best):
-        latest_data = await _get_json(
-            client, f"https://api.dexscreener.com/latest/dex/tokens/{mint}"
-        )
+        latest_data = await _get_json_multi(client, dex_bases, f"/latest/dex/tokens/{mint}")
         latest_pairs = (
             (latest_data.get("pairs") or [])
             if isinstance(latest_data, dict)
@@ -257,6 +282,7 @@ async def fetch_pairs_batch(
     client: httpx.AsyncClient,
     mints: list[str],
     sources_map: dict[str, set[str]],
+    cfg: Optional[BotConfig] = None,
 ) -> dict[str, PairSnapshot]:
     results: dict[str, PairSnapshot] = {}
     clean_mints = list(
@@ -265,14 +291,12 @@ async def fetch_pairs_batch(
     if not clean_mints:
         return results
 
+    dex_bases = cfg.dexscreener_base_urls() if cfg is not None else ("https://api.dexscreener.com",)
     # v5.8 Fast Parallel Batch: tarik semua chunk /tokens/v1/solana/ secara paralel (maks 4 chunk x 25 mint)
     v1_chunks = [clean_mints[i : i + 25] for i in range(0, len(clean_mints), 25)]
     v1_responses = await asyncio.gather(
         *(
-            _get_json(
-                client,
-                f"https://api.dexscreener.com/tokens/v1/solana/{','.join(chunk)}",
-            )
+            _get_json_multi(client, dex_bases, f"/tokens/v1/solana/{','.join(chunk)}")
             for chunk in v1_chunks
         )
     )
@@ -315,10 +339,7 @@ async def fetch_pairs_batch(
         ]
         latest_responses = await asyncio.gather(
             *(
-                _get_json(
-                    client,
-                    f"https://api.dexscreener.com/latest/dex/tokens/{','.join(chunk)}",
-                )
+                _get_json_multi(client, dex_bases, f"/latest/dex/tokens/{','.join(chunk)}")
                 for chunk in latest_chunks
             )
         )
@@ -351,36 +372,43 @@ async def fetch_pairs_batch(
 
 async def _fetch_gecko_staggered(
     client: httpx.AsyncClient,
+    gt_bases: tuple[str, ...] = ("https://api.geckoterminal.com",),
 ) -> tuple[Any, Any, Any, Any, Any, Any]:
-    """Tarik GeckoTerminal 5m (p1 & p2), 1h (p1 & p2), 6h & 24h berurutan (jeda 0.40s) untuk Jalur 1 Micro-Cap & Jalur 2 Veteran Swing."""
-    gt_5m = await _get_json(
+    """Tarik GeckoTerminal 5m (p1 & p2), 1h (p1 & p2), 6h & 24h berurutan (jeda 0.40s) dengan multi-host failover."""
+    gt_5m = await _get_json_multi(
         client,
-        "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=1",
+        gt_bases,
+        "/api/v2/networks/solana/trending_pools?duration=5m&page=1",
     )
     await asyncio.sleep(0.40)
-    gt_5m_p2 = await _get_json(
+    gt_5m_p2 = await _get_json_multi(
         client,
-        "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=2",
+        gt_bases,
+        "/api/v2/networks/solana/trending_pools?duration=5m&page=2",
     )
     await asyncio.sleep(0.40)
-    gt_1h = await _get_json(
+    gt_1h = await _get_json_multi(
         client,
-        "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=1h&page=1",
+        gt_bases,
+        "/api/v2/networks/solana/trending_pools?duration=1h&page=1",
     )
     await asyncio.sleep(0.40)
-    gt_1h_p2 = await _get_json(
+    gt_1h_p2 = await _get_json_multi(
         client,
-        "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=1h&page=2",
+        gt_bases,
+        "/api/v2/networks/solana/trending_pools?duration=1h&page=2",
     )
     await asyncio.sleep(0.40)
-    gt_6h = await _get_json(
+    gt_6h = await _get_json_multi(
         client,
-        "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=6h&page=1",
+        gt_bases,
+        "/api/v2/networks/solana/trending_pools?duration=6h&page=1",
     )
     await asyncio.sleep(0.40)
-    gt_24h = await _get_json(
+    gt_24h = await _get_json_multi(
         client,
-        "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=24h&page=1",
+        gt_bases,
+        "/api/v2/networks/solana/trending_pools?duration=24h&page=1",
     )
     return gt_5m, gt_5m_p2, gt_1h, gt_1h_p2, gt_6h, gt_24h
 
@@ -389,29 +417,38 @@ async def discover_solana_candidates(
     client: httpx.AsyncClient,
     max_candidates: int = 100,
     watchlist_mints: Optional[list[str]] = None,
+    cfg: Optional[BotConfig] = None,
 ) -> tuple[list[PairSnapshot], list[str]]:
     """
-    Kumpulkan kandidat 100% ORGANIK dari 11 sumber utama + Watchlist Auto-Rescan (v5.6 Dual-Track):
+    Kumpulkan kandidat 100% ORGANIK dari 15 sumber utama + Watchlist Auto-Rescan (v6.3 Penta-Track):
       - Watchlist Auto-Rescan: koin berkualitas yang sebelumnya WAIT_DIP dipantau ulang hingga 2 jam
-      - Jalur 1 Micro-Cap & Harian: GeckoTerminal 5m (p1 & p2), 1h (p1 & p2), 6h
-      - Jalur 2 Veteran Swing ($850K–$10M, >= 7 hari): GeckoTerminal 24h + 6h + PumpSwap/Raydium/Meteora
-      - Multi-Pool & Komunitas Awal: DexScreener PumpSwap, Meteora, Raydium, CTO, Token Profiles
+      - GeckoTerminal 5m (p1 & p2), 1h (p1 & p2), 6h, 24h
+      - DexScreener PumpSwap, Meteora, Raydium, CTO, Token Profiles
+      - Jupiter Organic 5m/1h & Trending 5m/24h (dengan multi-host failover otomatis)
     """
-    dex_urls = {
-        "dex_pumpswap": "https://api.dexscreener.com/latest/dex/search?q=pumpswap",
-        "dex_meteora": "https://api.dexscreener.com/latest/dex/search?q=meteora",
-        "dex_raydium": "https://api.dexscreener.com/latest/dex/search?q=raydium",
-        "dex_community_takeovers": "https://api.dexscreener.com/community-takeovers/latest/v1",
-        "dex_token_profiles": "https://api.dexscreener.com/token-profiles/latest/v1",
-        "jup_organic_5m": "https://lite-api.jup.ag/tokens/v2/toporganicscore/5m?limit=50",
-        "jup_trending_5m": "https://lite-api.jup.ag/tokens/v2/toptrending/5m?limit=50",
-        "jup_organic_1h": "https://lite-api.jup.ag/tokens/v2/toporganicscore/1h?limit=50",
-        "jup_trending_24h": "https://lite-api.jup.ag/tokens/v2/toptrending/24h?limit=50",
-    }
+    dex_bases = cfg.dexscreener_base_urls() if cfg is not None else ("https://api.dexscreener.com",)
+    gt_bases = cfg.geckoterminal_base_urls() if cfg is not None else ("https://api.geckoterminal.com",)
+    jup_bases = cfg.jupiter_base_urls() if cfg is not None else ("https://lite-api.jup.ag", "https://api.jup.ag")
+    jup_key = cfg.jupiter_api_key if cfg is not None else ""
 
-    dex_keys = list(dex_urls.keys())
-    gecko_task = _fetch_gecko_staggered(client)
-    dex_tasks = [_get_json(client, dex_urls[k]) for k in dex_keys]
+    feed_specs: list[tuple[str, tuple[str, ...], str, str]] = [
+        ("dex_pumpswap", dex_bases, "/latest/dex/search?q=pumpswap", ""),
+        ("dex_meteora", dex_bases, "/latest/dex/search?q=meteora", ""),
+        ("dex_raydium", dex_bases, "/latest/dex/search?q=raydium", ""),
+        ("dex_community_takeovers", dex_bases, "/community-takeovers/latest/v1", ""),
+        ("dex_token_profiles", dex_bases, "/token-profiles/latest/v1", ""),
+        ("jup_organic_5m", jup_bases, "/tokens/v2/toporganicscore/5m?limit=50", jup_key),
+        ("jup_trending_5m", jup_bases, "/tokens/v2/toptrending/5m?limit=50", jup_key),
+        ("jup_organic_1h", jup_bases, "/tokens/v2/toporganicscore/1h?limit=50", jup_key),
+        ("jup_trending_24h", jup_bases, "/tokens/v2/toptrending/24h?limit=50", jup_key),
+    ]
+
+    dex_keys = [spec[0] for spec in feed_specs]
+    gecko_task = _fetch_gecko_staggered(client, gt_bases=gt_bases)
+    dex_tasks = [
+        _get_json_multi(client, bases, path, api_key=api_key)
+        for _, bases, path, api_key in feed_specs
+    ]
     gathered = await asyncio.gather(gecko_task, *dex_tasks)
     gt_5m, gt_5m_p2, gt_1h, gt_1h_p2, gt_6h, gt_24h = gathered[0]
     dex_responses = gathered[1:]
@@ -506,7 +543,7 @@ async def discover_solana_candidates(
         :max_candidates
     ]
 
-    batch = await fetch_pairs_batch(client, ranked_mints, sources_map)
+    batch = await fetch_pairs_batch(client, ranked_mints, sources_map, cfg=cfg)
     pairs = list(batch.values())
     pairs.sort(
         key=lambda p: (
@@ -520,3 +557,87 @@ async def discover_solana_candidates(
         reverse=True,
     )
     return pairs, notes
+
+
+async def check_api_endpoints_health(
+    client: httpx.AsyncClient, cfg: BotConfig
+) -> dict[str, dict[str, Any]]:
+    """
+    Diagnostik kesehatan endpoint API eksternal secara paralel (~2–3 detik):
+    mendeteksi secara instan jika ada API yang down, timeout, atau berubah alamat domain,
+    sekaligus menampilkan nama Environment Variable Vercel untuk override tanpa edit kode.
+    """
+    async def _probe_get(
+        base_urls: tuple[str, ...],
+        path: str,
+        env_var: str,
+        api_key: str = "",
+    ) -> dict[str, Any]:
+        last_status = "UNREACHABLE"
+        for base in base_urls:
+            headers = {"x-api-key": api_key} if (api_key and "lite-api.jup.ag" not in base) else {}
+            try:
+                resp = await client.get(f"{base.rstrip('/')}{path}", headers=headers, timeout=3.0)
+                if resp.status_code == 200:
+                    return {
+                        "ok": True,
+                        "status": "OK",
+                        "active_url": base,
+                        "env_override": env_var,
+                    }
+                last_status = f"HTTP_{resp.status_code}"
+            except Exception:
+                last_status = "TIMEOUT_OR_DNS"
+        return {
+            "ok": False,
+            "status": last_status,
+            "active_url": base_urls[0] if base_urls else "",
+            "env_override": env_var,
+        }
+
+    async def _probe_rpc(rpc_urls: tuple[str, ...]) -> dict[str, Any]:
+        last_status = "UNREACHABLE"
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "getHealth"}
+        for url in rpc_urls:
+            try:
+                resp = await client.post(url, json=payload, timeout=3.0)
+                if resp.status_code == 200:
+                    return {
+                        "ok": True,
+                        "status": "OK",
+                        "active_url": url,
+                        "env_override": "SOLANA_RPC_URL",
+                    }
+                last_status = f"HTTP_{resp.status_code}"
+            except Exception:
+                last_status = "TIMEOUT_OR_DNS"
+        return {
+            "ok": False,
+            "status": last_status,
+            "active_url": rpc_urls[0] if rpc_urls else "",
+            "env_override": "SOLANA_RPC_URL",
+        }
+
+    dex_r, gt_r, rc_r, jup_r, rpc_r = await asyncio.gather(
+        _probe_get(cfg.dexscreener_base_urls(), f"/tokens/v1/solana/{SOL_MINT}", "DEXSCREENER_API_BASE_URL"),
+        _probe_get(
+            cfg.geckoterminal_base_urls(),
+            "/api/v2/networks/solana/trending_pools?duration=5m&page=1",
+            "GECKOTERMINAL_API_BASE_URL",
+        ),
+        _probe_get(cfg.rugcheck_base_urls(), f"/v1/tokens/{SOL_MINT}/report/summary", "RUGCHECK_API_BASE_URL"),
+        _probe_get(
+            cfg.jupiter_base_urls(),
+            f"/tokens/v2/search?query={SOL_MINT}",
+            "JUPITER_API_BASE_URL",
+            api_key=cfg.jupiter_api_key,
+        ),
+        _probe_rpc(cfg.solana_rpc_urls()),
+    )
+    return {
+        "dexscreener": dex_r,
+        "geckoterminal": gt_r,
+        "rugcheck": rc_r,
+        "jupiter": jup_r,
+        "solana_rpc": rpc_r,
+    }

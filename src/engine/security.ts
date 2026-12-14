@@ -57,6 +57,8 @@ export interface RugCheckReportLike {
     uiAmount?: number;
   }>;
   knownAccounts?: Record<string, { name?: string; type?: string }>;
+  insiderNetworks?: Array<{ totalPct?: number; pct?: number; tokenAmount?: number }>;
+  graphInsidersDetected?: number;
   markets?: Array<{
     pubkey?: string;
     marketType?: string;
@@ -73,6 +75,68 @@ export interface RugCheckReportLike {
       lpLockedPct?: number;
     };
   }>;
+}
+
+export interface JupiterTokenV2Like {
+  id?: string;
+  organicScore?: number;
+  twitter?: string;
+  telegram?: string;
+  website?: string;
+  discord?: string;
+  audit?: {
+    isSus?: boolean;
+    devMints?: number;
+    devMigrations?: number;
+    devBalancePercentage?: number;
+    topHoldersPercentage?: number;
+    botHoldersPercentage?: number;
+  };
+  stats5m?: {
+    numTraders?: number;
+    numOrganicBuyers?: number;
+    numNetBuyers?: number;
+    buyVolume?: number;
+    buyOrganicVolume?: number;
+  };
+}
+
+export function extractTopPureHolderOwners(
+  rug: RugCheckReportLike | null,
+  pair?: DexPairLike,
+  limit = 10
+): string[] {
+  if (!rug || typeof rug !== 'object') return [];
+  const excluded = new Set<string>(KNOWN_PROTOCOL_AUTHORITIES);
+  if (pair?.pairAddress) excluded.add(pair.pairAddress.toLowerCase());
+  if (rug.knownAccounts && typeof rug.knownAccounts === 'object') {
+    for (const [addr, meta] of Object.entries(rug.knownAccounts)) {
+      const t = String(meta?.type ?? '').toLowerCase();
+      if (['amm', 'locker', 'lp', 'dex', 'burn', 'program', 'pool', 'vault', 'clob'].includes(t)) {
+        excluded.add(addr.toLowerCase());
+      }
+    }
+  }
+  for (const m of rug.markets ?? []) {
+    for (const key of [m.pubkey, m.liquidityA, m.liquidityB, m.mintLP]) {
+      if (key) excluded.add(key.toLowerCase());
+    }
+  }
+  const owners: string[] = [];
+  const seen = new Set<string>();
+  const base58Re = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  for (const h of rug.topHolders ?? []) {
+    const owner = String(h.owner ?? h.address ?? '').trim();
+    const addr = String(h.address ?? '').trim();
+    if (!owner || excluded.has(owner.toLowerCase()) || (addr && excluded.has(addr.toLowerCase()))) {
+      continue;
+    }
+    if (!base58Re.test(owner) || seen.has(owner)) continue;
+    seen.add(owner);
+    owners.push(owner);
+    if (owners.length >= limit) break;
+  }
+  return owners;
 }
 
 function asNum(v: unknown, fallback = 0): number {
@@ -95,7 +159,9 @@ export function evaluateSecurityLayer(
   isVeteranSwing = false,
   isMicroScalp = false,
   isFreshGrad = false,
-  isMegaHype = false
+  isMegaHype = false,
+  jupToken: JupiterTokenV2Like | null = null,
+  holderSolBalances: number[] | null = null
 ): SecurityAuditResult {
   const checks: GateCheck[] = [];
   const vetoReasons: string[] = [];
@@ -580,6 +646,247 @@ export function evaluateSecurityLayer(
     vetoReasons.push(`Holders terlalu minim (${totalHolders} < ${effectiveMinHolders})`);
   }
 
+  // =========================================================================
+  // v6.3 JALUR 4 · 6-FACTOR ANTI-DUMP FRESH-GRADUATION SHIELD
+  // =========================================================================
+  let bundleInsiderPct = 0;
+  let devMintsVal: number | null = null;
+  let devMigrationsVal: number | null = null;
+  let organicScoreVal: number | null = null;
+  let numOrganicBuyers5mVal: number | null = null;
+  let numNetBuyers5mVal: number | null = null;
+  let numTraders5mVal: number | null = null;
+  let freshWalletClusterPctVal: number | null = null;
+  let healthyWalletsCountVal: number | null = null;
+
+  const hasDexSocials = Array.isArray(pair.info?.socials) && pair.info.socials.length > 0;
+  const hasDexWeb = Array.isArray(pair.info?.websites) && pair.info.websites.length > 0;
+  const jupHasSocials = Boolean(
+    jupToken &&
+      (String(jupToken.twitter ?? '').trim() ||
+        String(jupToken.telegram ?? '').trim() ||
+        String(jupToken.website ?? '').trim() ||
+        String(jupToken.discord ?? '').trim())
+  );
+  const socialDnaVerified = hasDexSocials || hasDexWeb || jupHasSocials;
+  let freshGrad6FactorPassed = false;
+
+  if (isFreshGrad) {
+    // --- FAKTOR 1: Anti-Jito-Bundle & Insider Cluster ---
+    let insiderNetworksPct = 0;
+    const insiderNetworks = Array.isArray(rug.insiderNetworks) ? rug.insiderNetworks : [];
+    for (const net of insiderNetworks) {
+      if (typeof net?.totalPct === 'number') insiderNetworksPct += net.totalPct;
+      else if (typeof net?.pct === 'number') insiderNetworksPct += net.pct;
+      else if (typeof net?.tokenAmount === 'number' && supplyRaw > 0) {
+        insiderNetworksPct += (net.tokenAmount / supplyRaw) * 100;
+      }
+    }
+    const insiderFlagPct = rawHolders
+      .filter((h) => {
+        const addr = String(h.address ?? '').toLowerCase();
+        const owner = String(h.owner ?? '').toLowerCase();
+        return h.insider && !marketVaults.has(addr) && !marketVaults.has(owner);
+      })
+      .reduce((sum, h) => sum + asNum(h.pct, 0), 0);
+    bundleInsiderPct = Number(Math.max(insiderNetworksPct, insiderFlagPct).toFixed(2));
+    const graphInsiders = asNum(rug.graphInsidersDetected, 0);
+
+    let maxTwinBundleCount = 1;
+    let maxTwinBundleTotal = 0;
+    const samplePure = pureHolders.slice(0, 15);
+    for (let i = 0; i < samplePure.length; i++) {
+      if (samplePure[i] < 0.45) continue;
+      let cnt = 1;
+      let tot = samplePure[i];
+      for (let j = i + 1; j < samplePure.length; j++) {
+        if (Math.abs(samplePure[j] - samplePure[i]) <= 0.02) {
+          cnt += 1;
+          tot += samplePure[j];
+        }
+      }
+      if (cnt > maxTwinBundleCount) {
+        maxTwinBundleCount = cnt;
+        maxTwinBundleTotal = tot;
+      }
+    }
+    const twinBundleDetected = maxTwinBundleCount >= 3 && maxTwinBundleTotal >= 4.0;
+    const botHoldersPct =
+      typeof jupToken?.audit?.botHoldersPercentage === 'number'
+        ? jupToken.audit.botHoldersPercentage
+        : null;
+    const botHoldersBad = botHoldersPct !== null && botHoldersPct > 25;
+    const graphClusterBad = graphInsiders > 0 && (bundleInsiderPct > 8 || insiderNetworks.length >= 2);
+    const bundleOk =
+      bundleInsiderPct <= 15 && !graphClusterBad && !twinBundleDetected && !botHoldersBad;
+
+    checks.push({
+      id: 'fresh_grad_bundle_guard',
+      layer: 'SECURITY',
+      label: '[Faktor 1] Anti-Jito-Bundle & Insider Cluster',
+      passed: bundleOk,
+      severity: 'HARD_VETO',
+      actual: `Bundle/Insider ${bundleInsiderPct.toFixed(1)}% · Twin ${maxTwinBundleCount}W${
+        botHoldersPct !== null ? ` · Bot ${botHoldersPct.toFixed(0)}%` : ''
+      }`,
+      threshold: 'Bundle/Insider <= 15%, < 3 dompet kembar Jito, Bot <= 25%',
+      detail: bundleOk
+        ? `Bebas kluster Jito bundler/insider berat (${bundleInsiderPct.toFixed(1)}%).`
+        : twinBundleDetected
+        ? `DITOLAK (Faktor 1): Kluster split-wallet Jito bundler (${maxTwinBundleCount} dompet identik = ${maxTwinBundleTotal.toFixed(1)}%).`
+        : botHoldersBad
+        ? `DITOLAK (Faktor 1): Bot holders terlalu tinggi (${botHoldersPct?.toFixed(1)}% > 25%).`
+        : `DITOLAK (Faktor 1): Jito Bundle / Insider Cluster aktif (${bundleInsiderPct.toFixed(1)}%).`,
+    });
+    if (!bundleOk) {
+      vetoReasons.push(`[Faktor 1] Jito Bundle / Insider Cluster terdeteksi (${bundleInsiderPct.toFixed(1)}%)`);
+    }
+
+    // --- FAKTOR 2: Rekam Jejak Wallet Dev (Anti Serial Farmer) ---
+    if (jupToken?.audit) {
+      if (typeof jupToken.audit.devMints === 'number') devMintsVal = Math.round(jupToken.audit.devMints);
+      if (typeof jupToken.audit.devMigrations === 'number') {
+        devMigrationsVal = Math.round(jupToken.audit.devMigrations);
+      }
+      const isJupSus = jupToken.audit.isSus === true;
+      const migRatio =
+        devMintsVal !== null && devMintsVal > 0 && devMigrationsVal !== null
+          ? devMigrationsVal / devMintsVal
+          : 1;
+      const isSerialFarmer =
+        (devMintsVal !== null && devMintsVal >= 15) ||
+        (devMintsVal !== null &&
+          devMintsVal >= 6 &&
+          ((devMigrationsVal ?? 0) <= 1 || migRatio < 0.25));
+      const devRepOk = !isJupSus && !isSerialFarmer;
+
+      checks.push({
+        id: 'fresh_grad_dev_reputation',
+        layer: 'SECURITY',
+        label: '[Faktor 2] Rekam Jejak Dev (Anti Serial Farmer)',
+        passed: devRepOk,
+        severity: 'HARD_VETO',
+        actual: `Mints ${devMintsVal ?? '?'} · Lulus ${devMigrationsVal ?? '?'}${isJupSus ? ' · SUS!' : ''}`,
+        threshold: 'Bukan Serial Farmer (devMints < 15, rasio lulus >= 25%, tidak isSus)',
+        detail: devRepOk
+          ? `Riwayat dev bersih (Mints=${devMintsVal ?? '?'}, Migrasi=${devMigrationsVal ?? '?'}).`
+          : isJupSus
+          ? 'DITOLAK (Faktor 2): Token/Dev ditandai mencurigakan (isSus) oleh Jupiter.'
+          : `DITOLAK (Faktor 2): Dev Serial Farmer terdeteksi (${devMintsVal} koin dibuat, hanya ${devMigrationsVal ?? 0} lulus).`,
+      });
+      if (!devRepOk) {
+        vetoReasons.push(
+          isJupSus
+            ? '[Faktor 2] Dev/Token ditandai isSus oleh Jupiter'
+            : `[Faktor 2] Dev Serial Farmer (${devMintsVal} mints, ${devMigrationsVal ?? 0} migrasi)`
+        );
+      }
+    }
+
+    // --- FAKTOR 3: Pembeli Unik Bersih vs Volume Bot ---
+    if (jupToken) {
+      if (typeof jupToken.organicScore === 'number') {
+        organicScoreVal = Number(jupToken.organicScore.toFixed(1));
+      }
+      const s5 = jupToken.stats5m;
+      if (typeof s5?.numTraders === 'number') numTraders5mVal = Math.round(s5.numTraders);
+      if (typeof s5?.numOrganicBuyers === 'number') numOrganicBuyers5mVal = Math.round(s5.numOrganicBuyers);
+      if (typeof s5?.numNetBuyers === 'number') numNetBuyers5mVal = Math.round(s5.numNetBuyers);
+      const buyVol5m = asNum(s5?.buyVolume, 0);
+      const buyOrgVol5m = typeof s5?.buyOrganicVolume === 'number' ? s5.buyOrganicVolume : null;
+
+      const orgScoreOk = organicScoreVal === null || organicScoreVal >= 40;
+      const netBuyersOk = numNetBuyers5mVal === null || numNetBuyers5mVal > 0;
+      const orgBuyersRatioOk =
+        numTraders5mVal === null ||
+        numTraders5mVal < 20 ||
+        numOrganicBuyers5mVal === null ||
+        (numOrganicBuyers5mVal >= 12 && numOrganicBuyers5mVal / Math.max(1, numTraders5mVal) >= 0.22);
+      const orgVolRatioOk =
+        buyVol5m < 5_000 || buyOrgVol5m === null || buyOrgVol5m / buyVol5m >= 0.35;
+
+      const organicBuyersOk = orgScoreOk && netBuyersOk && orgBuyersRatioOk && orgVolRatioOk;
+      checks.push({
+        id: 'fresh_grad_organic_buyers',
+        layer: 'SECURITY',
+        label: '[Faktor 3] Pembeli Unik Bersih vs Volume Bot (Jupiter v2)',
+        passed: organicBuyersOk,
+        severity: 'HARD_VETO',
+        actual: `OrgScore ${organicScoreVal ?? 'N/A'} · OrgBuy ${numOrganicBuyers5mVal ?? '?'}/${numTraders5mVal ?? '?'} · NetBuy ${numNetBuyers5mVal ?? '?'}`,
+        threshold: 'OrgScore >= 40, NetBuyers > 0, OrgBuyers >= 12 (>=22%), OrgVol >= 35%',
+        detail: organicBuyersOk
+          ? 'Pembeli organik unik dominan & terbebas dari wash-volume bot.'
+          : !orgScoreOk
+          ? `DITOLAK (Faktor 3): Organic Score Jupiter rendah (${organicScoreVal} < 40).`
+          : !netBuyersOk
+          ? `DITOLAK (Faktor 3): Net Buyers negatif/nol (${numNetBuyers5mVal} <= 0 — distribusi aktif).`
+          : `DITOLAK (Faktor 3): Rasio pembeli/volume organik terlalu rendah (${numOrganicBuyers5mVal}/${numTraders5mVal}) — indikasi volume bot.`,
+      });
+      if (!organicBuyersOk) {
+        vetoReasons.push(`[Faktor 3] Pembeli organik rendah / indikasi volume bot (OrgScore ${organicScoreVal ?? 'N/A'})`);
+      }
+    }
+
+    // --- FAKTOR 5: Kualitas Dompet Pembeli (Anti Burner/Sybil Cluster via RPC) ---
+    if (Array.isArray(holderSolBalances) && holderSolBalances.length >= 4) {
+      const nBal = holderSolBalances.length;
+      const dustWallets = holderSolBalances.filter((b) => b < 0.15).length;
+      const healthyWallets = holderSolBalances.filter((b) => b >= 0.25).length;
+      freshWalletClusterPctVal = Number(((dustWallets / nBal) * 100).toFixed(1));
+      healthyWalletsCountVal = healthyWallets;
+
+      let maxSameSolCluster = 1;
+      for (let i = 0; i < nBal; i++) {
+        let same = 1;
+        for (let j = i + 1; j < nBal; j++) {
+          if (Math.abs(holderSolBalances[j] - holderSolBalances[i]) <= 0.02) same += 1;
+        }
+        if (same > maxSameSolCluster) maxSameSolCluster = same;
+      }
+      const cookieCutterSybil = maxSameSolCluster >= 4 && freshWalletClusterPctVal >= 40;
+      const walletQualityOk = freshWalletClusterPctVal < 60 && !cookieCutterSybil;
+
+      checks.push({
+        id: 'fresh_grad_wallet_quality',
+        layer: 'SECURITY',
+        label: '[Faktor 5] Kualitas Dompet Pembeli (Anti Burner/Sybil RPC)',
+        passed: walletQualityOk,
+        severity: 'HARD_VETO',
+        actual: `Dompet Sehat ${healthyWallets}/${nBal} (>=0.25 SOL) · Burner <0.15 SOL: ${freshWalletClusterPctVal.toFixed(0)}%`,
+        threshold: 'Burner < 60% & bebas kluster funding SOL identik (>= 4 dompet)',
+        detail: walletQualityOk
+          ? `Pembeli teratas didominasi dompet aktif ber-saldo SOL nyata (${healthyWallets}/${nBal} sehat).`
+          : `DITOLAK (Faktor 5): Kluster Fresh-Wallet/Burner Sybil (${freshWalletClusterPctVal.toFixed(0)}% < 0.15 SOL, ${maxSameSolCluster} saldo identik).`,
+      });
+      if (!walletQualityOk) {
+        vetoReasons.push(`[Faktor 5] Kluster Burner/Fresh-Wallet Sybil (${freshWalletClusterPctVal.toFixed(0)}% < 0.15 SOL)`);
+      }
+    }
+
+    // --- FAKTOR 6: Identitas Sosial & Profil Aktif ---
+    checks.push({
+      id: 'fresh_grad_social_dna',
+      layer: 'SECURITY',
+      label: '[Faktor 6] Identitas Sosial & Profil Aktif (Anti Koin Kosongan)',
+      passed: socialDnaVerified,
+      severity: 'HARD_VETO',
+      actual: socialDnaVerified
+        ? `Aktif (${pair.info?.socials?.length ?? 0} sosial${hasDexWeb ? ', Web' : ''}${jupHasSocials ? ', JupMeta' : ''})`
+        : 'KOSONG (0 Sosial & 0 Website)',
+      threshold: 'Wajib memiliki minimal 1 tautan Sosial (X/TG) atau Website aktif',
+      detail: socialDnaVerified
+        ? 'Identitas komunitas/sosial terverifikasi (bukan koin kosongan sekali buang).'
+        : 'DITOLAK (Faktor 6): Koin kosongan tanpa X/Telegram/Website — rawan hit-and-run dump.',
+    });
+    if (!socialDnaVerified) {
+      vetoReasons.push('[Faktor 6] Koin kosongan tanpa Sosial/Website (hit-and-run)');
+    }
+
+    freshGrad6FactorPassed = checks
+      .filter((c) => c.id.startsWith('fresh_grad_'))
+      .every((c) => c.passed);
+  }
+
   return {
     passed: vetoReasons.length === 0,
     source: 'RUGCHECK_LIVE',
@@ -605,6 +912,17 @@ export function evaluateSecurityLayer(
       holdersPerMin,
       cleanViralPareto,
       mcPerHolderUsd,
+      bundleInsiderPct,
+      devMints: devMintsVal,
+      devMigrations: devMigrationsVal,
+      organicScore: organicScoreVal,
+      numOrganicBuyers5m: numOrganicBuyers5mVal,
+      numNetBuyers5m: numNetBuyers5mVal,
+      numTraders5m: numTraders5mVal,
+      freshWalletClusterPct: freshWalletClusterPctVal,
+      healthyWalletsCount: healthyWalletsCountVal,
+      socialDnaVerified,
+      freshGrad6FactorPassed,
     },
   };
 }

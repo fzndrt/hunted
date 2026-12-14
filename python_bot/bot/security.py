@@ -321,27 +321,141 @@ def build_fallback_security_report(
 
 
 async def _fetch_jupiter_token_v2(
-    client: httpx.AsyncClient, mint: str
+    client: httpx.AsyncClient,
+    mint: str,
+    base_urls: Optional[tuple[str, ...]] = None,
+    api_key: str = "",
 ) -> Optional[dict[str, Any]]:
-    url = f"https://lite-api.jup.ag/tokens/v2/search?query={mint}"
-    try:
-        resp = await client.get(url, timeout=4.5)
-        if resp.status_code != 200:
-            return None
-        data = resp.json()
-        if isinstance(data, list):
-            for item in data:
-                if isinstance(item, dict) and str(item.get("id") or "").strip() == mint:
-                    return item
+    urls = base_urls or ("https://lite-api.jup.ag", "https://api.jup.ag")
+    for base in urls:
+        url = f"{base.rstrip('/')}/tokens/v2/search?query={mint}"
+        headers = {"x-api-key": api_key} if (api_key and "lite-api.jup.ag" not in base) else {}
+        try:
+            resp = await client.get(url, headers=headers, timeout=4.5)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if isinstance(data, list):
+                for item in data:
+                    if isinstance(item, dict) and str(item.get("id") or "").strip() == mint:
+                        return item
+        except Exception:
+            continue
+    return None
+
+
+async def fetch_jupiter_token_v2(
+    client: httpx.AsyncClient,
+    mint: str,
+    cfg: Optional[Any] = None,
+) -> Optional[dict[str, Any]]:
+    base_urls = cfg.jupiter_base_urls() if cfg is not None and hasattr(cfg, "jupiter_base_urls") else None
+    api_key = getattr(cfg, "jupiter_api_key", "") if cfg is not None else ""
+    return await _fetch_jupiter_token_v2(client, mint, base_urls=base_urls, api_key=api_key)
+
+
+def extract_top_pure_holder_owners(
+    rugcheck_report: Optional[dict[str, Any]],
+    pair: Optional[PairSnapshot] = None,
+    limit: int = 10,
+) -> list[str]:
+    """Ambil alamat dompet Top Holder murni (bukan vault/LP/program) untuk inspeksi kualitas dana SOL via RPC."""
+    if not isinstance(rugcheck_report, dict):
+        return []
+    excluded: set[str] = set(KNOWN_PROTOCOL_AUTHORITIES)
+    if pair is not None and pair.pair_address:
+        excluded.add(pair.pair_address)
+    known = rugcheck_report.get("knownAccounts") or {}
+    if isinstance(known, dict):
+        for addr, meta in known.items():
+            if isinstance(meta, dict):
+                t = str(meta.get("type") or "").upper()
+                if t in {"AMM", "LOCKER", "LP", "DEX", "BURN", "PROGRAM", "POOL", "VAULT"}:
+                    excluded.add(addr)
+    for m in rugcheck_report.get("markets") or []:
+        if not isinstance(m, dict):
+            continue
+        for k in ("pubkey", "liquidityA", "liquidityB", "mintLP"):
+            val = str(m.get(k) or "").strip()
+            if val:
+                excluded.add(val)
+
+    owners: list[str] = []
+    seen: set[str] = set()
+    for h in rugcheck_report.get("topHolders") or []:
+        if not isinstance(h, dict):
+            continue
+        owner = str(h.get("owner") or h.get("address") or "").strip()
+        addr = str(h.get("address") or "").strip()
+        if not owner or owner in excluded or (addr and addr in excluded):
+            continue
+        if not is_valid_solana_mint(owner) or owner in seen:
+            continue
+        seen.add(owner)
+        owners.append(owner)
+        if len(owners) >= limit:
+            break
+    return owners
+
+
+async def fetch_top_holder_sol_balances(
+    client: httpx.AsyncClient,
+    owners: list[str],
+    rpc_url: str = "https://api.mainnet-beta.solana.com",
+    rpc_urls: Optional[tuple[str, ...]] = None,
+) -> Optional[list[float]]:
+    """
+    Faktor 5 Anti-Dump: 1 batch call Solana RPC getMultipleAccounts (~150ms, gratis)
+    dengan failover multi-RPC otomatis untuk mengukur saldo SOL dompet pembeli teratas.
+    """
+    valid_owners = [o for o in owners[:10] if is_valid_solana_mint(o)]
+    candidates = rpc_urls or tuple(
+        dict.fromkeys(
+            u for u in (rpc_url, "https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com") if u
+        )
+    )
+    if not candidates or len(valid_owners) < 4:
         return None
-    except Exception:
-        return None
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "getMultipleAccounts",
+        "params": [valid_owners, {"encoding": "base64", "dataSlice": {"offset": 0, "length": 0}}],
+    }
+    for url in candidates:
+        try:
+            resp = await client.post(url, json=payload, timeout=3.5)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            values = ((data.get("result") or {}).get("value")) if isinstance(data, dict) else None
+            if not isinstance(values, list) or len(values) < 4:
+                continue
+            balances: list[float] = []
+            for acc in values:
+                if isinstance(acc, dict):
+                    lamports = float(acc.get("lamports") or 0.0)
+                    balances.append(round(lamports / 1_000_000_000.0, 4))
+                else:
+                    balances.append(0.0)
+            return balances
+        except Exception:
+            continue
+    return None
 
 
 async def _fetch_solana_rpc_mint_account(
-    client: httpx.AsyncClient, mint: str, rpc_url: str
+    client: httpx.AsyncClient,
+    mint: str,
+    rpc_url: str,
+    rpc_urls: Optional[tuple[str, ...]] = None,
 ) -> Optional[dict[str, Any]]:
-    if not rpc_url:
+    candidates = rpc_urls or tuple(
+        dict.fromkeys(
+            u for u in (rpc_url, "https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com") if u
+        )
+    )
+    if not candidates:
         return None
     payload = {
         "jsonrpc": "2.0",
@@ -349,34 +463,43 @@ async def _fetch_solana_rpc_mint_account(
         "method": "getAccountInfo",
         "params": [mint, {"encoding": "jsonParsed"}],
     }
-    try:
-        resp = await client.post(rpc_url, json=payload, timeout=4.0)
-        if resp.status_code != 200:
-            return None
-        data = resp.json()
-        return data if isinstance(data, dict) else None
-    except Exception:
-        return None
+    for url in candidates:
+        try:
+            resp = await client.post(url, json=payload, timeout=4.0)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if isinstance(data, dict) and data.get("result") is not None:
+                return data
+        except Exception:
+            continue
+    return None
 
 
 async def _fetch_goplus_solana_token(
-    client: httpx.AsyncClient, mint: str
+    client: httpx.AsyncClient,
+    mint: str,
+    base_urls: Optional[tuple[str, ...]] = None,
 ) -> Optional[dict[str, Any]]:
-    url = f"https://api.gopluslabs.io/api/v1/solana/token_security?contract_addresses={mint}"
-    try:
-        resp = await client.get(url, timeout=4.0)
-        if resp.status_code != 200:
-            return None
-        data = resp.json()
-        if not isinstance(data, dict):
-            return None
-        res = data.get("result") or {}
-        if not isinstance(res, dict):
-            return None
-        tok = res.get(mint) or res.get(mint.lower())
-        return tok if isinstance(tok, dict) and tok else None
-    except Exception:
-        return None
+    urls = base_urls or ("https://api.gopluslabs.io",)
+    for base in urls:
+        url = f"{base.rstrip('/')}/api/v1/solana/token_security?contract_addresses={mint}"
+        try:
+            resp = await client.get(url, timeout=4.0)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if not isinstance(data, dict):
+                continue
+            res = data.get("result") or {}
+            if not isinstance(res, dict):
+                continue
+            tok = res.get(mint) or res.get(mint.lower())
+            if isinstance(tok, dict) and tok:
+                return tok
+        except Exception:
+            continue
+    return None
 
 
 async def fetch_rugcheck_report(
@@ -384,35 +507,40 @@ async def fetch_rugcheck_report(
     mint: str,
     pair: Optional[PairSnapshot] = None,
     solana_rpc_url: str = "https://api.mainnet-beta.solana.com",
+    cfg: Optional[Any] = None,
 ) -> Optional[dict[str, Any]]:
     if not is_valid_solana_mint(mint):
         return None
-    url = f"https://api.rugcheck.xyz/v1/tokens/{mint}/report"
-    try:
-        resp = await client.get(url, timeout=4.5)
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
+    rc_bases = cfg.rugcheck_base_urls() if cfg is not None and hasattr(cfg, "rugcheck_base_urls") else ("https://api.rugcheck.xyz",)
+    for base in rc_bases:
+        url = f"{base.rstrip('/')}/v1/tokens/{mint}/report"
+        try:
+            resp = await client.get(url, timeout=4.5)
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            continue
 
-    # v5.7 Resilience: Ketika RugCheck API mengalami outage/HTTP 400/5xx/timeout,
-    # aktifkan fallback Fail-Closed via Jupiter Token v2 + Solana RPC (wajib untuk Token-2022) + GoPlus!
-    jup_token = await _fetch_jupiter_token_v2(client, mint)
+    # v5.7+ Resilience: Ketika RugCheck API mengalami outage/HTTP 400/5xx/timeout/URL berubah,
+    # aktifkan fallback Fail-Closed via Jupiter Token v2 + Solana RPC (multi-host) + GoPlus!
+    jup_token = await fetch_jupiter_token_v2(client, mint, cfg=cfg)
     if not jup_token:
         return None
 
+    rpc_urls = cfg.solana_rpc_urls() if cfg is not None and hasattr(cfg, "solana_rpc_urls") else None
+    goplus_bases = cfg.goplus_base_urls() if cfg is not None and hasattr(cfg, "goplus_base_urls") else None
     token_program = str(jup_token.get("tokenProgram") or "").strip()
     rpc_info: Optional[dict[str, Any]] = None
     goplus_tok: Optional[dict[str, Any]] = None
     if token_program == TOKEN_2022_PROGRAM_ID:
-        rpc_info = await _fetch_solana_rpc_mint_account(client, mint, solana_rpc_url)
+        rpc_info = await _fetch_solana_rpc_mint_account(client, mint, solana_rpc_url, rpc_urls=rpc_urls)
         if rpc_info is None:
-            goplus_tok = await _fetch_goplus_solana_token(client, mint)
+            goplus_tok = await _fetch_goplus_solana_token(client, mint, base_urls=goplus_bases)
     elif pair is not None and pair.market_cap >= 850_000.0:
         # Untuk Veteran Swing (>= $850K), GoPlus menyediakan daftar top-10 wallet riil (mis. JOB)!
-        goplus_tok = await _fetch_goplus_solana_token(client, mint)
+        goplus_tok = await _fetch_goplus_solana_token(client, mint, base_urls=goplus_bases)
 
     return build_fallback_security_report(
         mint=mint,
@@ -433,6 +561,8 @@ def evaluate_security(
     require_micro_scalp: bool = False,
     require_fresh_grad: bool = False,
     require_mega_hype: bool = False,
+    jup_token: Optional[dict[str, Any]] = None,
+    holder_sol_balances: Optional[list[float]] = None,
 ) -> SecurityResult:
     checks: list[GateCheck] = []
 
@@ -597,6 +727,7 @@ def evaluate_security(
     top_holders = rugcheck_report.get("topHolders") or []
     dev_pct = 0.0
     insider_count = 0
+    insider_holders_pct = 0.0
     non_protocol_holders: list[float] = []
     for h in top_holders:
         owner = str(h.get("owner") or "").strip()
@@ -609,6 +740,7 @@ def evaluate_security(
             continue
         if is_insider:
             insider_count += 1
+            insider_holders_pct += pct
             if not dev_pct:
                 dev_pct = max(dev_pct, pct)
         non_protocol_holders.append(pct)
@@ -945,6 +1077,276 @@ def evaluate_security(
         )
     )
 
+    # 10. v6.3 JALUR 4 (FRESH_GRAD_IGNITION) — 6-Factor Anti-Dump Shield (Faktor 1, 2, 3, 5, 6; Faktor 4 di Layer 2B 1m OHLCV)
+    bundle_insider_pct = round(insider_holders_pct, 2)
+    dev_mints_val: Optional[int] = None
+    dev_migrations_val: Optional[int] = None
+    organic_score_val: Optional[float] = None
+    num_organic_buyers_5m_val: Optional[int] = None
+    num_net_buyers_5m_val: Optional[int] = None
+    num_traders_5m_val: Optional[int] = None
+    fresh_wallet_cluster_pct_val: Optional[float] = None
+    healthy_wallets_count_val: Optional[int] = None
+    jup_has_socials = bool(
+        isinstance(jup_token, dict)
+        and (
+            jup_token.get("twitter")
+            or jup_token.get("telegram")
+            or jup_token.get("website")
+            or jup_token.get("discord")
+        )
+    )
+    social_dna_verified = bool(pair.has_socials or pair.has_website or jup_has_socials)
+    fresh_grad_6factor_passed = False
+
+    if require_fresh_grad:
+        # --- FAKTOR 1: Anti-Jito-Bundle & Insider Cluster ---
+        insider_networks = rugcheck_report.get("insiderNetworks") or []
+        insider_networks_count = len(insider_networks) if isinstance(insider_networks, list) else 0
+        graph_insiders = int(rugcheck_report.get("graphInsidersDetected") or 0)
+        network_pct_sum = 0.0
+        token_supply_raw = float((rugcheck_report.get("token") or {}).get("supply") or 0.0)
+        if isinstance(insider_networks, list):
+            for net in insider_networks:
+                if not isinstance(net, dict):
+                    continue
+                if isinstance(net.get("totalPct"), (int, float)):
+                    network_pct_sum += float(net["totalPct"])
+                elif isinstance(net.get("pct"), (int, float)):
+                    network_pct_sum += float(net["pct"])
+                elif token_supply_raw > 0 and isinstance(net.get("tokenAmount"), (int, float)):
+                    network_pct_sum += (float(net["tokenAmount"]) / token_supply_raw) * 100.0
+        bundle_insider_pct = round(max(insider_holders_pct, network_pct_sum), 2)
+
+        # Deteksi kluster dompet kembar Jito split-bundle (>= 3 dompet murni dgn % identik ±0.02% dan >= 0.45% masing-masing)
+        max_twin_bundle_count = 1
+        max_twin_bundle_total = 0.0
+        sample_pure = non_protocol_holders[:15]
+        for idx_a, pct_a in enumerate(sample_pure):
+            if pct_a < 0.45:
+                continue
+            cluster_vals = [pct_a]
+            for idx_b in range(idx_a + 1, len(sample_pure)):
+                if abs(sample_pure[idx_b] - pct_a) <= 0.02:
+                    cluster_vals.append(sample_pure[idx_b])
+            if len(cluster_vals) > max_twin_bundle_count:
+                max_twin_bundle_count = len(cluster_vals)
+                max_twin_bundle_total = sum(cluster_vals)
+        twin_bundle_detected = max_twin_bundle_count >= 3 and max_twin_bundle_total >= 4.0
+
+        jup_audit = (jup_token.get("audit") or {}) if isinstance(jup_token, dict) else {}
+        bot_holders_pct = (
+            float(jup_audit.get("botHoldersPercentage"))
+            if isinstance(jup_audit, dict) and isinstance(jup_audit.get("botHoldersPercentage"), (int, float))
+            else None
+        )
+        bot_holders_bad = bot_holders_pct is not None and bot_holders_pct > 25.0
+        graph_cluster_bad = graph_insiders > 0 and (bundle_insider_pct > 8.0 or insider_networks_count >= 2)
+        bundle_ok = (
+            bundle_insider_pct <= 15.0
+            and (not graph_cluster_bad)
+            and (not twin_bundle_detected)
+            and (not bot_holders_bad)
+        )
+        checks.append(
+            GateCheck(
+                id="fresh_grad_bundle_guard",
+                layer="SECURITY",
+                label="[Faktor 1] Anti-Jito-Bundle & Insider Cluster",
+                passed=bundle_ok,
+                severity="PASS" if bundle_ok else "VETO",
+                actual=(
+                    f"Bundle/Insider {bundle_insider_pct:.1f}% · Twin {max_twin_bundle_count}W"
+                    + (f" · Bot {bot_holders_pct:.0f}%" if bot_holders_pct is not None else "")
+                ),
+                threshold="Bundle/Insider <= 15%, < 3 dompet kembar Jito, Bot <= 25%",
+                detail=(
+                    f"Bebas kluster Jito bundler/insider berat ({bundle_insider_pct:.1f}%)."
+                    if bundle_ok
+                    else (
+                        f"DITOLAK (Faktor 1): Kluster split-wallet Jito bundler terdeteksi ({max_twin_bundle_count} dompet identik = {max_twin_bundle_total:.1f}% suplai)."
+                        if twin_bundle_detected
+                        else (
+                            f"DITOLAK (Faktor 1): Bot holders terlalu tinggi ({bot_holders_pct:.1f}% > 25%)."
+                            if bot_holders_bad
+                            else f"DITOLAK (Faktor 1): Jito Bundle / Insider Cluster aktif ({bundle_insider_pct:.1f}% suplai, {insider_networks_count} jaringan insider)."
+                        )
+                    )
+                ),
+            )
+        )
+
+        # --- FAKTOR 2: Rekam Jejak Wallet Dev (Anti Serial Farmer via Jupiter Token v2) ---
+        if isinstance(jup_audit, dict) and jup_audit:
+            if isinstance(jup_audit.get("devMints"), (int, float)):
+                dev_mints_val = int(jup_audit["devMints"])
+            if isinstance(jup_audit.get("devMigrations"), (int, float)):
+                dev_migrations_val = int(jup_audit["devMigrations"])
+            is_jup_sus = jup_audit.get("isSus") is True
+            mig_ratio = (
+                (dev_migrations_val / dev_mints_val)
+                if (dev_mints_val is not None and dev_mints_val > 0 and dev_migrations_val is not None)
+                else 1.0
+            )
+            is_serial_farmer = (
+                (dev_mints_val is not None and dev_mints_val >= 15)
+                or (
+                    dev_mints_val is not None
+                    and dev_mints_val >= 6
+                    and ((dev_migrations_val or 0) <= 1 or mig_ratio < 0.25)
+                )
+            )
+            dev_rep_ok = (not is_jup_sus) and (not is_serial_farmer)
+            checks.append(
+                GateCheck(
+                    id="fresh_grad_dev_reputation",
+                    layer="SECURITY",
+                    label="[Faktor 2] Rekam Jejak Dev (Anti Serial Farmer)",
+                    passed=dev_rep_ok,
+                    severity="PASS" if dev_rep_ok else "VETO",
+                    actual=(
+                        f"Mints {dev_mints_val if dev_mints_val is not None else '?'} · "
+                        f"Lulus {dev_migrations_val if dev_migrations_val is not None else '?'}"
+                        + (" · SUS!" if is_jup_sus else "")
+                    ),
+                    threshold="Bukan Serial Farmer (devMints < 15, rasio lulus sehat, tidak isSus)",
+                    detail=(
+                        f"Riwayat dev bersih (Mints={dev_mints_val}, Migrasi={dev_migrations_val})."
+                        if dev_rep_ok
+                        else (
+                            "DITOLAK (Faktor 2): Token/Dev ditandai mencurigakan (isSus) oleh Jupiter."
+                            if is_jup_sus
+                            else f"DITOLAK (Faktor 2): Dev Serial Farmer terdeteksi ({dev_mints_val} koin dibuat, hanya {dev_migrations_val} lulus — pola farm & dump)."
+                        )
+                    ),
+                )
+            )
+
+        # --- FAKTOR 3: Pembeli Unik Bersih vs Volume Bot (Jupiter Token v2 stats5m + organicScore) ---
+        if isinstance(jup_token, dict) and jup_token:
+            raw_org = jup_token.get("organicScore")
+            if isinstance(raw_org, (int, float)):
+                organic_score_val = round(float(raw_org), 1)
+            stats5m = jup_token.get("stats5m") if isinstance(jup_token.get("stats5m"), dict) else {}
+            if isinstance(stats5m.get("numTraders"), (int, float)):
+                num_traders_5m_val = int(stats5m["numTraders"])
+            if isinstance(stats5m.get("numOrganicBuyers"), (int, float)):
+                num_organic_buyers_5m_val = int(stats5m["numOrganicBuyers"])
+            if isinstance(stats5m.get("numNetBuyers"), (int, float)):
+                num_net_buyers_5m_val = int(stats5m["numNetBuyers"])
+            buy_vol_5m = float(stats5m.get("buyVolume") or 0.0)
+            buy_org_vol_5m = (
+                float(stats5m.get("buyOrganicVolume"))
+                if isinstance(stats5m.get("buyOrganicVolume"), (int, float))
+                else None
+            )
+
+            org_score_ok = organic_score_val is None or organic_score_val >= 40.0
+            net_buyers_ok = num_net_buyers_5m_val is None or num_net_buyers_5m_val > 0
+            org_buyers_ratio_ok = True
+            if num_traders_5m_val is not None and num_traders_5m_val >= 20 and num_organic_buyers_5m_val is not None:
+                org_buyers_ratio_ok = (
+                    num_organic_buyers_5m_val >= 12
+                    and (num_organic_buyers_5m_val / max(1, num_traders_5m_val)) >= 0.22
+                )
+            org_vol_ratio_ok = True
+            if buy_vol_5m >= 5_000.0 and buy_org_vol_5m is not None:
+                org_vol_ratio_ok = (buy_org_vol_5m / buy_vol_5m) >= 0.35
+
+            organic_buyers_ok = org_score_ok and net_buyers_ok and org_buyers_ratio_ok and org_vol_ratio_ok
+            checks.append(
+                GateCheck(
+                    id="fresh_grad_organic_buyers",
+                    layer="SECURITY",
+                    label="[Faktor 3] Pembeli Unik Bersih vs Volume Bot (Jupiter v2)",
+                    passed=organic_buyers_ok,
+                    severity="PASS" if organic_buyers_ok else "VETO",
+                    actual=(
+                        f"OrgScore {organic_score_val if organic_score_val is not None else 'N/A'} · "
+                        f"OrgBuy {num_organic_buyers_5m_val if num_organic_buyers_5m_val is not None else '?'}/"
+                        f"{num_traders_5m_val if num_traders_5m_val is not None else '?'} · "
+                        f"NetBuy {num_net_buyers_5m_val if num_net_buyers_5m_val is not None else '?'}"
+                    ),
+                    threshold="OrgScore >= 40, NetBuyers > 0, OrgBuyers >= 12 (>=22% traders), OrgVol >= 35%",
+                    detail=(
+                        "Pembeli organik unik dominan & terbebas dari wash-volume bot."
+                        if organic_buyers_ok
+                        else (
+                            f"DITOLAK (Faktor 3): Organic Score Jupiter rendah ({organic_score_val} < 40 — rawan volume bot)."
+                            if not org_score_ok
+                            else (
+                                f"DITOLAK (Faktor 3): Net Buyers negatif/nol ({num_net_buyers_5m_val} <= 0 — distribusi aktif)."
+                                if not net_buyers_ok
+                                else f"DITOLAK (Faktor 3): Rasio pembeli/volume organik terlalu rendah (OrgBuy={num_organic_buyers_5m_val}/{num_traders_5m_val}) — indikasi wash-trading bot."
+                            )
+                        )
+                    ),
+                )
+            )
+
+        # --- FAKTOR 5: Kualitas Dompet Pembeli (Anti Fresh-Wallet Sybil/Burner Cluster via Solana RPC) ---
+        if holder_sol_balances is not None and len(holder_sol_balances) >= 4:
+            n_bal = len(holder_sol_balances)
+            dust_wallets = sum(1 for b in holder_sol_balances if b < 0.15)
+            healthy_wallets = sum(1 for b in holder_sol_balances if b >= 0.25)
+            fresh_wallet_cluster_pct_val = round((dust_wallets / n_bal) * 100.0, 1)
+            healthy_wallets_count_val = healthy_wallets
+
+            # Deteksi dompet burner ber-saldo SOL identik (cookie-cutter funding ±0.02 SOL, >= 4 dompet)
+            max_same_sol_cluster = 1
+            for i_s, sol_a in enumerate(holder_sol_balances):
+                same_cnt = 1
+                for j_s in range(i_s + 1, n_bal):
+                    if abs(holder_sol_balances[j_s] - sol_a) <= 0.02:
+                        same_cnt += 1
+                if same_cnt > max_same_sol_cluster:
+                    max_same_sol_cluster = same_cnt
+            cookie_cutter_sybil = max_same_sol_cluster >= 4 and fresh_wallet_cluster_pct_val >= 40.0
+            wallet_quality_ok = fresh_wallet_cluster_pct_val < 60.0 and (not cookie_cutter_sybil)
+            checks.append(
+                GateCheck(
+                    id="fresh_grad_wallet_quality",
+                    layer="SECURITY",
+                    label="[Faktor 5] Kualitas Dompet Pembeli (Anti Burner/Sybil RPC)",
+                    passed=wallet_quality_ok,
+                    severity="PASS" if wallet_quality_ok else "VETO",
+                    actual=f"Dompet Sehat {healthy_wallets}/{n_bal} (>=0.25 SOL) · Burner <0.15 SOL: {fresh_wallet_cluster_pct_val:.0f}%",
+                    threshold="Burner < 60% & bebas kluster funding SOL identik (>= 4 dompet)",
+                    detail=(
+                        f"Pembeli teratas didominasi dompet aktif ber-saldo SOL nyata ({healthy_wallets}/{n_bal} sehat)."
+                        if wallet_quality_ok
+                        else f"DITOLAK (Faktor 5): Terdeteksi kluster Fresh-Wallet/Burner Sybil ({fresh_wallet_cluster_pct_val:.0f}% saldo < 0.15 SOL, {max_same_sol_cluster} saldo identik) — sindikat distribusi."
+                    ),
+                )
+            )
+
+        # --- FAKTOR 6: Identitas Sosial & Profil Aktif (Anti Koin Kosongan Hit-and-Run) ---
+        checks.append(
+            GateCheck(
+                id="fresh_grad_social_dna",
+                layer="SECURITY",
+                label="[Faktor 6] Identitas Sosial & Profil Aktif (Anti Koin Kosongan)",
+                passed=social_dna_verified,
+                severity="PASS" if social_dna_verified else "VETO",
+                actual=(
+                    f"Aktif ({pair.social_count} sosial" + (", Web" if pair.has_website else "") + (", JupMeta" if jup_has_socials else "") + ")"
+                    if social_dna_verified
+                    else "KOSONG (0 Sosial & 0 Website)"
+                ),
+                threshold="Wajib memiliki minimal 1 tautan Sosial (X/TG) atau Website aktif",
+                detail=(
+                    "Identitas komunitas/sosial terverifikasi (bukan koin kosongan sekali buang)."
+                    if social_dna_verified
+                    else "DITOLAK (Faktor 6): Koin kosongan tanpa X/Telegram/Website — rasio dump pasca-migrasi sangat tinggi."
+                ),
+            )
+        )
+        fresh_grad_6factor_passed = all(
+            c.passed
+            for c in checks
+            if c.id.startswith("fresh_grad_")
+        )
+
     all_passed = all(c.passed for c in checks)
     return SecurityResult(
         passed=all_passed,
@@ -963,4 +1365,15 @@ def evaluate_security(
         active_markets_count=active_markets_count,
         clean_viral_pareto=clean_viral_pareto,
         mc_per_holder_usd=mc_per_holder_usd,
+        bundle_insider_pct=bundle_insider_pct,
+        dev_mints=dev_mints_val,
+        dev_migrations=dev_migrations_val,
+        organic_score=organic_score_val,
+        num_organic_buyers_5m=num_organic_buyers_5m_val,
+        num_net_buyers_5m=num_net_buyers_5m_val,
+        num_traders_5m=num_traders_5m_val,
+        fresh_wallet_cluster_pct=fresh_wallet_cluster_pct_val,
+        healthy_wallets_count=healthy_wallets_count_val,
+        social_dna_verified=social_dna_verified,
+        fresh_grad_6factor_passed=fresh_grad_6factor_passed,
     )

@@ -8,10 +8,12 @@ import { evaluateExecutionLayer } from './execution.ts';
 import { computeScoreAndVerdict } from './scoring.ts';
 import {
   evaluateSecurityLayer,
+  extractTopPureHolderOwners,
   type DexPairLike,
+  type JupiterTokenV2Like,
   type RugCheckReportLike,
 } from './security.ts';
-import type { AuditedToken, ScanConfig, ScanSummary } from './types.ts';
+import type { AuditedToken, GateCheck, ScanConfig, ScanSummary } from './types.ts';
 
 const HEADERS = {
   Accept: 'application/json',
@@ -231,6 +233,126 @@ async function fetchRugCheck(mint: string, pair?: DexPairLike): Promise<RugCheck
   return data;
 }
 
+const JUPITER_V2_BASES = ['https://lite-api.jup.ag', 'https://api.jup.ag'] as const;
+const SOLANA_RPC_BASES = [
+  'https://api.mainnet-beta.solana.com',
+  'https://solana-rpc.publicnode.com',
+] as const;
+
+async function fetchJupiterTokenV2Raw(mint: string): Promise<JupiterTokenV2Like | null> {
+  for (const base of JUPITER_V2_BASES) {
+    const url = `${base}/tokens/v2/search?query=${encodeURIComponent(mint)}`;
+    const list = await fetchJsonWithTimeout<JupiterTokenV2Like[]>(url, 3200);
+    if (!Array.isArray(list)) continue;
+    const found = list.find((item) => String(item?.id ?? '').trim() === mint);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function fetchTopHolderSolBalances(owners: string[]): Promise<number[] | null> {
+  if (owners.length < 4) return null;
+  for (const rpcUrl of SOLANA_RPC_BASES) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    try {
+      const resp = await fetch(rpcUrl, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'getMultipleAccounts',
+          params: [owners.slice(0, 10), { encoding: 'base64', dataSlice: { offset: 0, length: 0 } }],
+        }),
+      });
+      clearTimeout(timer);
+      if (!resp.ok) continue;
+      const json = (await resp.json()) as {
+        result?: { value?: Array<{ lamports?: number } | null> };
+      };
+      const values = json?.result?.value;
+      if (!Array.isArray(values) || values.length < 4) continue;
+      return values.map((acc) =>
+        acc && typeof acc.lamports === 'number'
+          ? Number((acc.lamports / 1_000_000_000).toFixed(4))
+          : 0
+      );
+    } catch {
+      clearTimeout(timer);
+      continue;
+    }
+  }
+  return null;
+}
+
+async function evaluateFreshGrad1mStructureCheck(pairAddress: string): Promise<GateCheck | null> {
+  if (!pairAddress) return null;
+  const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(
+    pairAddress
+  )}/ohlcv/minute?aggregate=1&limit=12`;
+  const payload = await fetchJsonWithTimeout<{
+    data?: { attributes?: { ohlcv_list?: number[][] } };
+  }>(url, 3200);
+  const rawList = payload?.data?.attributes?.ohlcv_list;
+  if (!Array.isArray(rawList) || rawList.length < 2) return null;
+
+  const candles = [...rawList]
+    .filter((c) => Array.isArray(c) && c.length >= 6)
+    .sort((a, b) => a[0] - b[0]);
+  if (candles.length < 2) return null;
+
+  const last = candles[candles.length - 1];
+  const [, open, high, low, close] = last;
+  const range = high - low;
+  const upperWickPct = range > 0 ? ((high - Math.max(open, close)) / range) * 100 : 0;
+  const floorLow = Math.min(...candles.map((c) => c[3]));
+  const lastBodyPct = open > 0 ? ((close - open) / open) * 100 : 0;
+
+  let vwapNum = 0;
+  let vwapDen = 0;
+  let greenVol = 0;
+  for (const [, o, h, l, c, v] of candles) {
+    const vol = Math.max(0, v);
+    vwapNum += ((h + l + c) / 3) * vol;
+    vwapDen += vol;
+    if (c >= o) greenVol += vol;
+  }
+  const vwap1m = vwapDen > 0 ? vwapNum / vwapDen : close;
+  const vwapDevPct = vwap1m > 0 ? ((close - vwap1m) / vwap1m) * 100 : 0;
+  const greenVolSharePct = vwapDen > 0 ? (greenVol / vwapDen) * 100 : 50;
+  const prevLow = candles[candles.length - 2][3];
+  const recent2Low = Math.min(low, prevLow);
+  const higherLow1m =
+    candles.length >= 3 ? recent2Low >= floorLow * 1.005 || low >= prevLow : low >= prevLow;
+
+  const wickOk = upperWickPct <= 42;
+  const floorOk = floorLow <= 0 || close >= floorLow * 1.02;
+  const bodyOk = lastBodyPct >= -4.0;
+  const reclaimOk = vwapDevPct >= -2.0 || (higherLow1m && greenVolSharePct >= 50);
+  const passed = wickOk && floorOk && bodyOk && reclaimOk;
+
+  return {
+    id: 'fresh_grad_1m_reclaim',
+    layer: 'ANTI_TOP',
+    label: '[Faktor 4] Pola 1-Menit Flush → Higher Low → Reclaim',
+    passed,
+    severity: !wickOk || !floorOk || !bodyOk ? 'HARD_VETO' : 'WAIT_DIP',
+    actual: `Wick ${upperWickPct.toFixed(0)}% · Body ${lastBodyPct >= 0 ? '+' : ''}${lastBodyPct.toFixed(
+      1
+    )}% · 1m VWAP ${vwapDevPct >= 0 ? '+' : ''}${vwapDevPct.toFixed(1)}% · GreenVol ${greenVolSharePct.toFixed(0)}%`,
+    threshold: 'Wick <= 42%, Close >= +2% floor, Body >= -4%, Reclaim 1m VWAP / Higher Low',
+    detail: passed
+      ? 'Candle 1-menit terkonfirmasi mempertahankan lantai pasca-migrasi dengan reclaim sehat.'
+      : !wickOk
+      ? `DITOLAK (Faktor 4): Sumbu atas 1-menit terlalu panjang (${upperWickPct.toFixed(0)}% > 42% — sniper buang di pucuk).`
+      : !floorOk || !bodyOk
+      ? `DITOLAK (Faktor 4): Candle 1-menit jebol/merah dalam (Body ${lastBodyPct.toFixed(1)}%).`
+      : `TUNGGU (Faktor 4): Belum reclaim 1m VWAP (${vwapDevPct.toFixed(1)}%) / Higher Low.`,
+  };
+}
+
 function needsLatestDexFallback(pair: DexPairLike | null): boolean {
   if (!pair) return true;
   const liq = Number(pair.liquidity?.usd) || 0;
@@ -321,11 +443,37 @@ export async function auditSinglePair(
   const antiTop = evaluateAntiTopLayer(pair, cfg);
   const minHolders = antiTop.corridor?.minHolders ?? 75;
 
-  // Run Layer 1 (RugCheck + Fail-Closed Fallback) + Layer 3 (Jupiter dual-size round-trip) in parallel
-  const [rugData, execution] = await Promise.all([
+  const isFreshGrad = Boolean(antiTop.metrics.isFreshGradIgnition);
+
+  // Run Layer 1 (RugCheck + Fail-Closed Fallback) + Layer 3 (Jupiter dual-size round-trip)
+  // + v6.3 Jalur 4 6-Factor live telemetry (Jupiter Token v2 + GeckoTerminal 1m OHLCV) in parallel
+  const [rugData, execution, jupTokenRaw, freshGrad1mCheck] = await Promise.all([
     fetchRugCheck(mint, pair),
     evaluateExecutionLayer(mint, cfg),
+    isFreshGrad ? fetchJupiterTokenV2Raw(mint) : Promise.resolve(null),
+    isFreshGrad ? evaluateFreshGrad1mStructureCheck(pairAddress) : Promise.resolve(null),
   ]);
+
+  let holderSolBalances: number[] | null = null;
+  if (isFreshGrad && rugData) {
+    const pureOwners = extractTopPureHolderOwners(rugData, pair, 10);
+    if (pureOwners.length >= 4) {
+      holderSolBalances = await fetchTopHolderSolBalances(pureOwners);
+    }
+  }
+
+  if (freshGrad1mCheck) {
+    antiTop.checks.push(freshGrad1mCheck);
+    if (!freshGrad1mCheck.passed) {
+      antiTop.passed = false;
+      if (freshGrad1mCheck.severity === 'HARD_VETO') {
+        antiTop.vetoReasons.push(freshGrad1mCheck.detail);
+      } else {
+        antiTop.isPullbackWatch = true;
+        antiTop.waitReasons.push(freshGrad1mCheck.detail);
+      }
+    }
+  }
 
   const security = evaluateSecurityLayer(
     pair,
@@ -333,8 +481,10 @@ export async function auditSinglePair(
     minHolders,
     Boolean(antiTop.metrics.isVeteranSwing),
     Boolean(antiTop.metrics.isMicroScalp),
-    Boolean(antiTop.metrics.isFreshGradIgnition),
-    Boolean(antiTop.metrics.isMegaHypeConviction)
+    isFreshGrad,
+    Boolean(antiTop.metrics.isMegaHypeConviction),
+    jupTokenRaw,
+    holderSolBalances
   );
   const { verdict, verdictHeadline, totalScore, pillars, tradePlan } = computeScoreAndVerdict(
     security,

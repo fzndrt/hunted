@@ -12,60 +12,69 @@ interface JupQuoteResponse {
   routePlan?: Array<Record<string, unknown>>;
 }
 
+const JUPITER_QUOTE_BASES = ['https://lite-api.jup.ag', 'https://api.jup.ag'] as const;
+
 async function fetchJupQuote(
   inputMint: string,
   outputMint: string,
   amountRaw: string,
   timeoutMs = 2800
 ): Promise<{ ok: true; data: JupQuoteResponse } | { ok: false; rateLimited: boolean; error: string }> {
-  const url =
-    `https://lite-api.jup.ag/swap/v1/quote` +
+  const query =
+    `/swap/v1/quote` +
     `?inputMint=${encodeURIComponent(inputMint)}` +
     `&outputMint=${encodeURIComponent(outputMint)}` +
     `&amount=${encodeURIComponent(amountRaw)}` +
     `&slippageBps=250`;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const resp = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          Accept: 'application/json',
-        },
-      });
-      clearTimeout(timer);
+  let lastError = 'Quote failed';
+  let sawRateLimit = false;
 
-      if (resp.status === 429) {
+  for (const base of JUPITER_QUOTE_BASES) {
+    const url = `${base}${query}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+          },
+        });
+        clearTimeout(timer);
+
+        if (resp.status === 429) {
+          sawRateLimit = true;
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 320));
+            continue;
+          }
+          lastError = 'Jupiter rate limited (HTTP 429)';
+          break;
+        }
+        if (!resp.ok) {
+          lastError = `HTTP ${resp.status}`;
+          break;
+        }
+        const json = (await resp.json()) as JupQuoteResponse;
+        if (!json || !json.outAmount || BigInt(json.outAmount) <= 0n) {
+          lastError = 'Zero output quote';
+          break;
+        }
+        return { ok: true, data: json };
+      } catch (err) {
+        clearTimeout(timer);
+        lastError = err instanceof Error ? err.message : 'Quote timeout';
         if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 320));
+          await new Promise((r) => setTimeout(r, 200));
           continue;
         }
-        return { ok: false, rateLimited: true, error: 'Jupiter rate limited (HTTP 429)' };
+        break;
       }
-      if (!resp.ok) {
-        return { ok: false, rateLimited: false, error: `HTTP ${resp.status}` };
-      }
-      const json = (await resp.json()) as JupQuoteResponse;
-      if (!json || !json.outAmount || BigInt(json.outAmount) <= 0n) {
-        return { ok: false, rateLimited: false, error: 'Zero output quote' };
-      }
-      return { ok: true, data: json };
-    } catch (err) {
-      clearTimeout(timer);
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 200));
-        continue;
-      }
-      return {
-        ok: false,
-        rateLimited: false,
-        error: err instanceof Error ? err.message : 'Quote timeout',
-      };
     }
   }
-  return { ok: false, rateLimited: false, error: 'Quote failed' };
+  return { ok: false, rateLimited: sawRateLimit, error: lastError };
 }
 
 /**

@@ -27,30 +27,31 @@ async def fetch_pool_ohlcv(
     timeframe: str = "minute",
     aggregate: int = 5,
     limit: int = 24,
+    base_urls: Optional[tuple[str, ...]] = None,
 ) -> list[list[float]]:
-    """Tarik candle OHLCV [ts, open, high, low, close, volume] terurut kronologis (lama -> baru)."""
+    """Tarik candle OHLCV [ts, open, high, low, close, volume] terurut kronologis (lama -> baru) dengan multi-host failover."""
     addr = (pair_address or "").strip()
     if len(addr) < 32:
         return []
-    url = (
-        f"https://api.geckoterminal.com/api/v2/networks/solana/pools/{addr}"
-        f"/ohlcv/{timeframe}?aggregate={aggregate}&limit={limit}"
-    )
-    try:
-        resp = await client.get(url, timeout=3.8)
-        if resp.status_code != 200:
-            return []
-        payload: Any = resp.json()
-        raw = (((payload.get("data") or {}).get("attributes") or {}).get("ohlcv_list")) or []
-        candles: list[list[float]] = []
-        for row in raw:
-            if isinstance(row, (list, tuple)) and len(row) >= 6:
-                candles.append([float(x) for x in row[:6]])
-        # GeckoTerminal mengembalikan urutan terbaru -> terlama; balikkan menjadi kronologis
-        candles.sort(key=lambda c: c[0])
-        return candles
-    except Exception:
-        return []
+    urls = base_urls or ("https://api.geckoterminal.com",)
+    path = f"/api/v2/networks/solana/pools/{addr}/ohlcv/{timeframe}?aggregate={aggregate}&limit={limit}"
+    for base in urls:
+        try:
+            resp = await client.get(f"{base.rstrip('/')}{path}", timeout=3.8)
+            if resp.status_code != 200:
+                continue
+            payload: Any = resp.json()
+            raw = (((payload.get("data") or {}).get("attributes") or {}).get("ohlcv_list")) or []
+            candles: list[list[float]] = []
+            for row in raw:
+                if isinstance(row, (list, tuple)) and len(row) >= 6:
+                    candles.append([float(x) for x in row[:6]])
+            # GeckoTerminal mengembalikan urutan terbaru -> terlama; balikkan menjadi kronologis
+            candles.sort(key=lambda c: c[0])
+            return candles
+        except Exception:
+            continue
+    return []
 
 
 def _upper_wick_ratio(c: list[float]) -> float:
@@ -931,14 +932,131 @@ def _evaluate_daily_consolidation_ohlcv(
     )
 
 
+def _evaluate_fresh_grad_1m_structure(
+    pair: PairSnapshot,
+    anti_top: AntiTopResult,
+    candles_1m: list[list[float]],
+    cfg: BotConfig,
+) -> StructureResult:
+    """
+    [Faktor 4 · v6.3] Verifikasi Pola 1-Menit 'Post-Migration Flush -> Higher Low -> Reclaim'
+    khusus JALUR 4 (Fresh-Grad Ignition 1–9m):
+      1) Anti-Blow-Off Wick 1m: candle 1m terakhir tidak boleh punya ekor atas rejection > 42%.
+      2) Anti-Dump Falling Knife 1m: close tidak boleh jebol lantai migrasi & tidak sedang candle merah berat (< -4%).
+      3) Reclaim VWAP 1m / Higher Low: harga merebut kembali VWAP 1m (>= -2%) ATAU membentuk Higher Low dengan GreenVol >= 50%.
+    """
+    checks: list[GateCheck] = []
+    if len(candles_1m) < 2:
+        return _evaluate_intraday_ohlcv(pair, anti_top, [], cfg)
+
+    recent = candles_1m[-10:]
+    closes = [c[4] for c in recent]
+    highs = [c[2] for c in recent]
+    lows = [c[3] for c in recent]
+    vols = [c[5] for c in recent]
+    last_c = recent[-1]
+
+    current_close = closes[-1]
+    peak_high = max(highs)
+    floor_low = min(lows)
+    dd_peak = max(0.0, (peak_high - current_close) / peak_high * 100.0) if peak_high > 0 else 0.0
+
+    # 1m VWAP
+    vwap_num = sum(((c[2] + c[3] + c[4]) / 3.0) * max(1.0, c[5]) for c in recent)
+    vwap_den = sum(max(1.0, c[5]) for c in recent)
+    vwap_1m = (vwap_num / vwap_den) if vwap_den > 0 else current_close
+    vwap_dev = ((current_close - vwap_1m) / vwap_1m * 100.0) if vwap_1m > 0 else 0.0
+
+    # Upper wick pada candle 1m terakhir
+    last_wick_pct = _upper_wick_ratio(last_c) * 100.0
+    wick_ok = last_wick_pct <= 42.0
+
+    # Anti-Dump Falling Knife: bukan candle merah berat & bertahan di atas lantai dasar migrasi
+    last_body_pct = ((last_c[4] - last_c[1]) / last_c[1] * 100.0) if last_c[1] > 0 else 0.0
+    above_floor = floor_low > 0 and current_close >= floor_low * 1.02
+    not_red_dump = last_body_pct >= -4.0
+    anti_dump_1m_ok = above_floor and not_red_dump
+
+    # Higher Low & Green Volume Share (3–5 bar terakhir)
+    mid = max(1, len(recent) // 2)
+    first_half_low = min(lows[:mid])
+    second_half_low = min(lows[mid:])
+    higher_low_1m = first_half_low > 0 and second_half_low >= first_half_low * 0.96
+
+    tail_bars = recent[-5:]
+    tot_v = sum(max(1.0, c[5]) for c in tail_bars)
+    green_v = sum(max(1.0, c[5]) for c in tail_bars if c[4] >= c[1])
+    green_vol_pct = (green_v / tot_v * 100.0) if tot_v > 0 else 50.0
+
+    reclaim_ok = (vwap_dev >= -2.0) or (higher_low_1m and green_vol_pct >= 50.0)
+    passed = wick_ok and anti_dump_1m_ok and reclaim_ok
+
+    checks.append(
+        GateCheck(
+            id="fresh_grad_1m_reclaim",
+            layer="STRUCTURE",
+            label="[Faktor 4] Pola 1m Post-Migration Flush -> Higher Low -> Reclaim",
+            passed=passed,
+            severity="PASS" if passed else ("VETO" if not anti_dump_1m_ok else "WAIT_DIP"),
+            actual=f"1m VWAP {vwap_dev:+.1f}% · Wick {last_wick_pct:.0f}% · GreenVol {green_vol_pct:.0f}% · Body {last_body_pct:+.1f}%",
+            threshold="Wick <= 42%, tahan di atas lantai migrasi, & Reclaim VWAP >= -2% (atau HL + GreenVol >= 50%)",
+            detail=(
+                f"Struktur 1m lolos Flush-Reclaim (VWAP {vwap_dev:+.1f}%, Wick {last_wick_pct:.0f}%, GreenVol {green_vol_pct:.0f}%)."
+                if passed
+                else (
+                    f"DITOLAK (Faktor 4): Candle 1m sedang dump pasca-migrasi (Body {last_body_pct:+.1f}%, dekat/jebol lantai dasar) — tunggu pantulan hijau."
+                    if not anti_dump_1m_ok
+                    else (
+                        f"TUNGGU DIP (Faktor 4): Ekor atas rejection 1m terlalu panjang ({last_wick_pct:.0f}% > 42%) — rawan beli di pucuk sniper."
+                        if not wick_ok
+                        else f"TUNGGU RECLAIM (Faktor 4): Harga belum merebut kembali VWAP 1m ({vwap_dev:+.1f}%) & GreenVol {green_vol_pct:.0f}% belum dominan."
+                    )
+                )
+            ),
+        )
+    )
+
+    regime: StructureRegime = (
+        "PULLBACK_RECLAIM"
+        if (passed and dd_peak >= 5.0)
+        else (
+            "CONTINUATION_BREAKOUT"
+            if passed
+            else ("BREAKDOWN_DUMP" if not anti_dump_1m_ok else "EXHAUSTION_TOP")
+        )
+    )
+    return StructureResult(
+        passed=passed,
+        wait_dip_only=(not passed and anti_dump_1m_ok),
+        regime=regime,
+        ohlcv_verified=True,
+        checks=tuple(checks),
+        upper_wick_pct=round(last_wick_pct, 1),
+        drawdown_from_peak_pct=round(dd_peak, 1),
+        vol_expansion_ratio=round(anti_top.vol_m5_accel_ratio, 2),
+        green_vol_share_pct=round(green_vol_pct, 1),
+        higher_low_intact=higher_low_1m,
+        vwap_deviation_pct=round(vwap_dev, 1),
+        green_vol_last4_pct=round(green_vol_pct, 1),
+        summary=(
+            f"1m Reclaim terverifikasi (VWAP {vwap_dev:+.1f}%, Wick {last_wick_pct:.0f}%)."
+            if passed
+            else checks[0].detail
+        ),
+    )
+
+
 def evaluate_candle_structure(
     pair: PairSnapshot,
     anti_top: AntiTopResult,
     candles_5m: list[list[float]],
     candles_1h: list[list[float]],
     cfg: BotConfig,
+    candles_1m: Optional[list[list[float]]] = None,
 ) -> StructureResult:
-    """Router deterministik Layer 2B: Intraday (< 20 jam) vs Daily Consolidation (>= 20 jam)."""
+    """Router deterministik Layer 2B: Fresh-Grad 1m Reclaim vs Intraday 5m vs Daily Consolidation 1h."""
+    if anti_top.is_fresh_grad_ignition and candles_1m is not None and len(candles_1m) >= 2:
+        return _evaluate_fresh_grad_1m_structure(pair, anti_top, candles_1m, cfg)
     if anti_top.age_minutes >= 20.0 * 60.0:
         return _evaluate_daily_consolidation_ohlcv(pair, anti_top, candles_1h, candles_5m)
     return _evaluate_intraday_ohlcv(pair, anti_top, candles_5m, cfg)
@@ -971,21 +1089,26 @@ async def fetch_and_evaluate_structure(
     anti_top: AntiTopResult,
     cfg: BotConfig,
 ) -> StructureResult:
-    """Tarik OHLCV dari GeckoTerminal sesuai usia token lalu evaluasi struktur candle (cadangan 1m->2m/3m untuk SEMUA koin muda < 25m)."""
+    """Tarik OHLCV dari GeckoTerminal sesuai usia token (Faktor 4: 1m khusus Fresh-Grad, 5m Intraday, 1h Daily)."""
+    gt_bases = cfg.geckoterminal_base_urls()
+    if anti_top.is_fresh_grad_ignition:
+        candles_1m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 1, 12, base_urls=gt_bases)
+        if len(candles_1m) >= 2:
+            return evaluate_candle_structure(pair, anti_top, [], [], cfg, candles_1m=candles_1m)
+        return evaluate_candle_structure(pair, anti_top, [], [], cfg)
     if anti_top.age_minutes >= 20.0 * 60.0:
-        candles_1h = await fetch_pool_ohlcv(client, pair.pair_address, "hour", 1, 24)
+        candles_1h = await fetch_pool_ohlcv(client, pair.pair_address, "hour", 1, 24, base_urls=gt_bases)
         await asyncio.sleep(0.35)
-        candles_5m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 5, 12)
+        candles_5m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 5, 12, base_urls=gt_bases)
         return evaluate_candle_structure(pair, anti_top, candles_5m, candles_1h, cfg)
-    candles_5m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 5, 24)
+    candles_5m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 5, 24, base_urls=gt_bases)
     if len(candles_5m) < 4 and (
         anti_top.age_minutes <= 25.0
-        or anti_top.is_fresh_grad_ignition
         or anti_top.is_hyper_viral_fasttrack
         or anti_top.is_viral_velocity
     ):
         await asyncio.sleep(0.35)
-        candles_1m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 1, 24)
+        candles_1m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 1, 24, base_urls=gt_bases)
         synth_early = aggregate_1m_to_3m_candles(candles_1m)
         if len(synth_early) >= 4:
             return evaluate_candle_structure(pair, anti_top, synth_early, [], cfg)

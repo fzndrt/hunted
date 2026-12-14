@@ -19,29 +19,36 @@ async def _fetch_jup_quote(
     output_mint: str,
     amount_atomic: int,
     api_key: str = "",
+    base_urls: Optional[tuple[str, ...]] = None,
 ) -> Optional[dict[str, Any]]:
-    base_url = (
-        "https://api.jup.ag/swap/v1/quote"
+    urls = base_urls or (
+        ("https://api.jup.ag", "https://lite-api.jup.ag")
         if api_key
-        else "https://lite-api.jup.ag/swap/v1/quote"
+        else ("https://lite-api.jup.ag", "https://api.jup.ag")
     )
-    headers = {"x-api-key": api_key} if api_key else {}
     params = {
         "inputMint": input_mint,
         "outputMint": output_mint,
         "amount": str(amount_atomic),
         "slippageBps": "150",
     }
-    try:
-        resp = await client.get(base_url, params=params, headers=headers, timeout=4.5)
-        if resp.status_code != 200:
-            return None
-        data = resp.json()
-        if not isinstance(data, dict) or not data.get("outAmount"):
-            return None
-        return data
-    except Exception:
-        return None
+    for base in urls:
+        headers = {"x-api-key": api_key} if (api_key and "lite-api.jup.ag" not in base) else {}
+        try:
+            resp = await client.get(
+                f"{base.rstrip('/')}/swap/v1/quote",
+                params=params,
+                headers=headers,
+                timeout=4.5,
+            )
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if isinstance(data, dict) and data.get("outAmount"):
+                return data
+        except Exception:
+            continue
+    return None
 
 
 def _parse_impact_pct(quote: Optional[dict[str, Any]]) -> Optional[float]:
@@ -82,10 +89,11 @@ async def verify_jupiter_execution(
             sell_impact_01_sol_pct=None,
         )
 
-    # Jalankan buy 0.1 SOL dan buy 1.0 SOL secara paralel
+    jup_bases = cfg.jupiter_base_urls()
+    # Jalankan buy 0.1 SOL dan buy 1.0 SOL secara paralel (dengan multi-host failover otomatis)
     buy_01, buy_1 = await asyncio.gather(
-        _fetch_jup_quote(client, SOL_MINT, mint, LAMPORTS_01_SOL, cfg.jupiter_api_key),
-        _fetch_jup_quote(client, SOL_MINT, mint, LAMPORTS_1_SOL, cfg.jupiter_api_key),
+        _fetch_jup_quote(client, SOL_MINT, mint, LAMPORTS_01_SOL, cfg.jupiter_api_key, base_urls=jup_bases),
+        _fetch_jup_quote(client, SOL_MINT, mint, LAMPORTS_1_SOL, cfg.jupiter_api_key, base_urls=jup_bases),
     )
 
     if not buy_01:
@@ -114,11 +122,11 @@ async def verify_jupiter_execution(
     tokens_from_1 = int(buy_1["outAmount"]) if buy_1 else 0
 
     sell_tasks = [
-        _fetch_jup_quote(client, mint, SOL_MINT, tokens_from_01, cfg.jupiter_api_key)
+        _fetch_jup_quote(client, mint, SOL_MINT, tokens_from_01, cfg.jupiter_api_key, base_urls=jup_bases)
     ]
     if tokens_from_1 > 0:
         sell_tasks.append(
-            _fetch_jup_quote(client, mint, SOL_MINT, tokens_from_1, cfg.jupiter_api_key)
+            _fetch_jup_quote(client, mint, SOL_MINT, tokens_from_1, cfg.jupiter_api_key, base_urls=jup_bases)
         )
     sell_results = await asyncio.gather(*sell_tasks)
     sell_01 = sell_results[0]

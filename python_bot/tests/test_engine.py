@@ -3021,6 +3021,8 @@ def test_v60_jiew_fresh_grad_ignition_and_quad_track_zero_overlap():
         price_change_h24=15.0,
         pool_count=1,
         is_boosted=False,
+        has_socials=True,
+        social_count=1,
         pair_created_at_ms=now_ms - 3 * 60_000,  # 3 menit pasca-migrasi!
         feed_sources=("jup_organic_5m", "gecko_trending_5m"),
     )
@@ -3234,6 +3236,8 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
         price_change_h1=24.7,
         price_change_h6=24.7,
         price_change_h24=24.7,
+        has_socials=True,
+        social_count=1,
         pair_created_at_ms=now_ms - 90_000,  # 1.5 menit pasca-migrasi!
         feed_sources=("jup_organic_5m", "gecko_trending_5m"),
     )
@@ -3285,6 +3289,8 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
         price_change_h1=53.0,
         price_change_h6=53.0,
         price_change_h24=53.0,
+        has_socials=True,
+        social_count=1,
         pair_created_at_ms=now_ms - 5 * 60_000,
         feed_sources=("jup_organic_5m", "gecko_trending_5m"),
     )
@@ -3542,6 +3548,346 @@ def test_v62_mega_hype_conviction_penta_track_zero_overlap() -> None:
     assert TelegramNotifier(cfg_split).target_chat_for_audit(audit_1) == "555"
     cfg_fallback = BotConfig(telegram_bot_token="tok", telegram_chat_id="111", telegram_mega_hype_chat_id="")
     assert TelegramNotifier(cfg_fallback).target_chat_for_audit(audit_1) == "111"
+
+
+def test_v63_fresh_grad_6factor_anti_dump_shield() -> None:
+    """
+    Test v6.3 Jalur 4 (FRESH_GRAD_IGNITION) — 6-Factor Anti-Dump Early Graduation Shield:
+      - Positif: Lolos seluruh 6 faktor -> ENTRY_READY tetap memakai judul Jalur 4 yang sudah ada
+        (`🟠 <b>[JALUR 4 · FRESH-GRAD IGNITION $20K–$42K → TP $70K]`) dan menampilkan blok
+        `🛡️ 6-Faktor Anti-Dump Fresh-Grad (TERVERIFIKASI)` dengan ke-6 poin.
+      - Negatif (Hard Veto individual untuk setiap faktor 1 sampai 6):
+        1) Faktor 1: Kluster Jito split-bundle (3 dompet identik 1.8% = 5.4%) & insiderNetworks 18%
+        2) Faktor 2: Dev Serial Farmer (12 mints, 1 migrasi) & isSus=True
+        3) Faktor 3: OrganicScore rendah (25), NetBuyers <= 0 (-4), & wash-bot (OrgBuy 5 / 80 traders)
+        4) Faktor 4: Candle 1m upper rejection wick (58% > 42%) & dump merah jebol lantai (-8% body)
+        5) Faktor 5: Kluster burner/fresh-wallet RPC (6/8 < 0.15 SOL = 75%) & cookie-cutter SOL identik
+        6) Faktor 6: Koin kosongan (0 sosial, 0 website, 0 metadata Jupiter)
+    """
+    from dataclasses import replace
+
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+    from bot.structure import evaluate_candle_structure
+    from bot.telegram_notifier import format_entry_alert
+
+    cfg = BotConfig()
+    now_ms = 1_797_100_000_000
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(GateCheck("jup_rt", "EXECUTION", "RT", True, "PASS", "-1.3%", "<=4.5%", "OK"),),
+        round_trip_loss_01_sol_pct=1.3,
+        depth_loss_1_sol_pct=4.2,
+        buy_impact_01_sol_pct=0.25,
+        sell_impact_01_sol_pct=0.80,
+    )
+
+    clean_pair = _make_pair(
+        mint="Fresh6FactorCleanMint1111111111111111111pump",
+        pair_address="Fresh6FactorPool1111111111111111111111111111",
+        dex_id="pumpswap",
+        symbol="SHIELD",
+        name="Shielded Runner",
+        market_cap=31_500.0,
+        liquidity_usd=9_800.0,
+        vol_m5=38_000.0,
+        vol_h1=42_000.0,
+        vol_h24=42_000.0,
+        buys_m5=240,
+        sells_m5=155,
+        buys_h1=260,
+        sells_h1=170,
+        buys_h24=260,
+        sells_h24=170,
+        price_change_m5=18.5,
+        price_change_h1=24.0,
+        price_change_h6=24.0,
+        price_change_h24=24.0,
+        has_socials=True,
+        social_count=2,
+        has_website=True,
+        pair_created_at_ms=now_ms - 4 * 60_000,
+        feed_sources=("jup_organic_5m", "gecko_trending_5m"),
+    )
+
+    clean_rc = _clean_rugcheck()
+    clean_rc["score_normalised"] = 1
+    clean_rc["risks"] = []
+    clean_rc["totalHolders"] = 310
+    clean_rc["insiderNetworks"] = []
+    clean_rc["graphInsidersDetected"] = 0
+    clean_rc["markets"] = [
+        {
+            "marketType": "pump_fun_amm",
+            "pubkey": "Fresh6FactorPool1111111111111111111111111111",
+            "lp": {
+                "baseMint": "Fresh6FactorCleanMint1111111111111111111pump",
+                "quoteMint": SOL_MINT,
+                "baseUSD": 4_900.0,
+                "quoteUSD": 4_900.0,
+                "lpLockedPct": 100.0,
+                "lpLockedUSD": 9_800.0,
+            },
+        }
+    ]
+
+    clean_jup = {
+        "id": clean_pair.mint,
+        "organicScore": 76.5,
+        "twitter": "https://x.com/shieldrunner",
+        "telegram": "https://t.me/shieldrunner",
+        "audit": {
+            "isSus": False,
+            "devMints": 2,
+            "devMigrations": 2,
+            "botHoldersPercentage": 4.5,
+        },
+        "stats5m": {
+            "numTraders": 95,
+            "numOrganicBuyers": 48,
+            "numNetBuyers": 24,
+            "buyVolume": 22_000.0,
+            "buyOrganicVolume": 15_500.0,
+        },
+    }
+    healthy_sol_balances = [3.2, 1.8, 0.95, 4.5, 0.65, 2.1, 0.42, 0.12]
+
+    # 1m candles: Post-migration dip to 0.000024 -> Higher Low 0.000027 -> Clean reclaim 0.0000315
+    candles_1m_reclaim = [
+        [1000, 0.000028, 0.000030, 0.000024, 0.0000255, 6_000.0],
+        [1060, 0.0000255, 0.0000285, 0.0000250, 0.0000278, 8_500.0],
+        [1120, 0.0000278, 0.0000305, 0.0000272, 0.0000298, 10_200.0],
+        [1180, 0.0000298, 0.0000322, 0.0000292, 0.0000315, 13_300.0],
+    ]
+
+    # --- POSITIF: Lolos semua 6 faktor + tetap masuk di judul Jalur 4 yang sudah ada ---
+    at_ok = evaluate_anti_top(clean_pair, cfg, now_ms=now_ms)
+    sec_ok = evaluate_security(
+        clean_pair,
+        clean_rc,
+        now_ms=now_ms,
+        require_fresh_grad=True,
+        jup_token=clean_jup,
+        holder_sol_balances=healthy_sol_balances,
+    )
+    st_ok = evaluate_candle_structure(clean_pair, at_ok, [], [], cfg, candles_1m=candles_1m_reclaim)
+    audit_ok = score_and_finalize(clean_pair, sec_ok, at_ok, exec_ok, cfg, structure=st_ok)
+
+    assert at_ok.passed and at_ok.is_fresh_grad_ignition and at_ok.signal_track == "FRESH_GRAD_IGNITION"
+    assert sec_ok.passed and sec_ok.fresh_grad_6factor_passed is True
+    assert st_ok.passed and any(c.id == "fresh_grad_1m_reclaim" and c.passed for c in st_ok.checks)
+    assert audit_ok.verdict == "ENTRY_READY"
+    alert_html = format_entry_alert(audit_ok)
+    assert alert_html.startswith("🟠 <b>[JALUR 4 · FRESH-GRAD IGNITION $20K–$42K → TP $70K]")
+    assert "6-Faktor Anti-Dump Fresh-Grad (TERVERIFIKASI)" in alert_html
+    assert "1. Anti-Bundle/Insider:" in alert_html
+    assert "2. Rekam Jejak Dev:" in alert_html
+    assert "3. Pembeli Unik Bersih:" in alert_html
+    assert "4. Pola 1m Reclaim:" in alert_html
+    assert "5. Kualitas Dompet &amp; LP:" in alert_html
+    assert "6. Sosial &amp; Eksekusi:" in alert_html
+
+    # --- NEGATIF FAKTOR 1A: Jito split-bundle (3 dompet kembar 1.8% = 5.4%) ---
+    rc_twin_jito = {
+        **clean_rc,
+        "topHolders": [
+            {"owner": "TwinJitoWallet111111111111111111111111111111", "pct": 1.81},
+            {"owner": "TwinJitoWallet222222222222222222222222222222", "pct": 1.80},
+            {"owner": "TwinJitoWallet333333333333333333333333333333", "pct": 1.80},
+            *clean_rc["topHolders"][3:],
+        ],
+    }
+    sec_f1a = evaluate_security(clean_pair, rc_twin_jito, now_ms=now_ms, require_fresh_grad=True, jup_token=clean_jup, holder_sol_balances=healthy_sol_balances)
+    assert not sec_f1a.passed and any(c.id == "fresh_grad_bundle_guard" and not c.passed for c in sec_f1a.checks)
+
+    # --- NEGATIF FAKTOR 1B: RugCheck insiderNetworks 18% (> 15%) ---
+    rc_insider_net = {**clean_rc, "insiderNetworks": [{"totalPct": 18.0}]}
+    sec_f1b = evaluate_security(clean_pair, rc_insider_net, now_ms=now_ms, require_fresh_grad=True, jup_token=clean_jup, holder_sol_balances=healthy_sol_balances)
+    assert not sec_f1b.passed and any(c.id == "fresh_grad_bundle_guard" and not c.passed for c in sec_f1b.checks)
+
+    # --- NEGATIF FAKTOR 2A: Dev Serial Farmer (12 mints, 1 migrasi) ---
+    jup_farmer = {**clean_jup, "audit": {**clean_jup["audit"], "devMints": 12, "devMigrations": 1}}
+    sec_f2a = evaluate_security(clean_pair, clean_rc, now_ms=now_ms, require_fresh_grad=True, jup_token=jup_farmer, holder_sol_balances=healthy_sol_balances)
+    assert not sec_f2a.passed and any(c.id == "fresh_grad_dev_reputation" and not c.passed for c in sec_f2a.checks)
+
+    # --- NEGATIF FAKTOR 2B: Jupiter isSus=True ---
+    jup_sus = {**clean_jup, "audit": {**clean_jup["audit"], "isSus": True}}
+    sec_f2b = evaluate_security(clean_pair, clean_rc, now_ms=now_ms, require_fresh_grad=True, jup_token=jup_sus, holder_sol_balances=healthy_sol_balances)
+    assert not sec_f2b.passed and any(c.id == "fresh_grad_dev_reputation" and not c.passed for c in sec_f2b.checks)
+
+    # --- NEGATIF FAKTOR 3A: OrganicScore rendah (25 < 40) ---
+    jup_low_org = {**clean_jup, "organicScore": 25.0}
+    sec_f3a = evaluate_security(clean_pair, clean_rc, now_ms=now_ms, require_fresh_grad=True, jup_token=jup_low_org, holder_sol_balances=healthy_sol_balances)
+    assert not sec_f3a.passed and any(c.id == "fresh_grad_organic_buyers" and not c.passed for c in sec_f3a.checks)
+
+    # --- NEGATIF FAKTOR 3B: Net Buyers negatif (-4) ---
+    jup_neg_net = {**clean_jup, "stats5m": {**clean_jup["stats5m"], "numNetBuyers": -4}}
+    sec_f3b = evaluate_security(clean_pair, clean_rc, now_ms=now_ms, require_fresh_grad=True, jup_token=jup_neg_net, holder_sol_balances=healthy_sol_balances)
+    assert not sec_f3b.passed and any(c.id == "fresh_grad_organic_buyers" and not c.passed for c in sec_f3b.checks)
+
+    # --- NEGATIF FAKTOR 3C: Wash-bot (hanya 5 pembeli organik dari 80 traders) ---
+    jup_wash = {**clean_jup, "stats5m": {**clean_jup["stats5m"], "numTraders": 80, "numOrganicBuyers": 5}}
+    sec_f3c = evaluate_security(clean_pair, clean_rc, now_ms=now_ms, require_fresh_grad=True, jup_token=jup_wash, holder_sol_balances=healthy_sol_balances)
+    assert not sec_f3c.passed and any(c.id == "fresh_grad_organic_buyers" and not c.passed for c in sec_f3c.checks)
+
+    # --- NEGATIF FAKTOR 4A: 1m Upper Rejection Wick (58% > 42%) ---
+    candles_1m_wick = [
+        [1000, 0.000025, 0.000029, 0.000024, 0.000028, 7_000.0],
+        [1060, 0.000028, 0.000040, 0.000028, 0.000033, 14_000.0],  # upper wick = (40-33)/(40-28) = 58.3%
+    ]
+    st_f4a = evaluate_candle_structure(clean_pair, at_ok, [], [], cfg, candles_1m=candles_1m_wick)
+    assert not st_f4a.passed and any(c.id == "fresh_grad_1m_reclaim" and not c.passed for c in st_f4a.checks)
+
+    # --- NEGATIF FAKTOR 4B: 1m Dump Merah Jebol Lantai (-8% body) ---
+    candles_1m_dump = [
+        [1000, 0.000032, 0.000034, 0.000031, 0.000033, 6_000.0],
+        [1060, 0.000033, 0.0000335, 0.0000295, 0.0000303, 12_000.0],  # -8.2% body & close dekat low
+    ]
+    st_f4b = evaluate_candle_structure(clean_pair, at_ok, [], [], cfg, candles_1m=candles_1m_dump)
+    assert not st_f4b.passed and any(c.id == "fresh_grad_1m_reclaim" and not c.passed for c in st_f4b.checks)
+
+    # --- NEGATIF FAKTOR 5A: Fresh-Wallet Burner Cluster (6/8 < 0.15 SOL = 75% >= 60%) ---
+    burner_balances = [0.04, 0.06, 0.08, 0.03, 0.11, 0.09, 1.2, 0.8]
+    sec_f5a = evaluate_security(clean_pair, clean_rc, now_ms=now_ms, require_fresh_grad=True, jup_token=clean_jup, holder_sol_balances=burner_balances)
+    assert not sec_f5a.passed and any(c.id == "fresh_grad_wallet_quality" and not c.passed for c in sec_f5a.checks)
+
+    # --- NEGATIF FAKTOR 5B: Cookie-Cutter Funding SOL Identik (4 dompet @ 0.08 SOL, 50% dust) ---
+    cookie_balances = [0.08, 0.081, 0.079, 0.082, 1.5, 2.2, 0.9, 1.1]
+    sec_f5b = evaluate_security(clean_pair, clean_rc, now_ms=now_ms, require_fresh_grad=True, jup_token=clean_jup, holder_sol_balances=cookie_balances)
+    assert not sec_f5b.passed and any(c.id == "fresh_grad_wallet_quality" and not c.passed for c in sec_f5b.checks)
+
+    # --- NEGATIF FAKTOR 6: Koin Kosongan (0 Sosial, 0 Website, 0 Metadata Jupiter) ---
+    blank_pair = replace(clean_pair, has_socials=False, social_count=0, has_website=False)
+    jup_blank = {**clean_jup, "twitter": "", "telegram": "", "website": "", "discord": ""}
+    sec_f6 = evaluate_security(blank_pair, clean_rc, now_ms=now_ms, require_fresh_grad=True, jup_token=jup_blank, holder_sol_balances=healthy_sol_balances)
+    assert not sec_f6.passed and any(c.id == "fresh_grad_social_dna" and not c.passed for c in sec_f6.checks)
+
+
+def test_v63_dynamic_api_urls_ssrf_guard_and_failover() -> None:
+    """
+    Test v6.3 Dynamic API URL Overrides + SSRF Guard + Automatic Multi-Host Failover + Health Probe:
+      1) sanitize_api_base_url & parse_api_base_urls menerima HTTPS publik & menolak HTTP/localhost/IP privat/metadata.
+      2) BotConfig mendukung override multi-URL (koma) dan otomatis menambahkan fallback default.
+      3) Multi-host failover di _fetch_jup_quote, fetch_top_holder_sol_balances, & check_api_endpoints_health
+         berpindah otomatis ke host cadangan saat host utama error 503/DNS, dan melaporkan env_override jika semua gagal.
+    """
+    import asyncio
+    from bot.config import parse_api_base_urls, sanitize_api_base_url
+    from bot.execution import _fetch_jup_quote
+    from bot.feeds import check_api_endpoints_health
+    from bot.security import fetch_top_holder_sol_balances
+
+    # 1. Validasi SSRF Guard
+    assert sanitize_api_base_url("https://new-api.jup.ag/") == "https://new-api.jup.ag"
+    assert sanitize_api_base_url("http://api.jup.ag") is None
+    assert sanitize_api_base_url("https://localhost:8080") is None
+    assert sanitize_api_base_url("https://127.0.0.1") is None
+    assert sanitize_api_base_url("https://169.254.169.254/latest") is None
+    assert sanitize_api_base_url("https://10.0.0.1") is None
+    assert sanitize_api_base_url("https://user:pass@api.jup.ag") is None
+
+    # 2. Multi-URL override + built-in fallback
+    urls = parse_api_base_urls(
+        "https://custom-jup.example.com/, http://insecure.bad, https://127.0.0.1",
+        ("https://lite-api.jup.ag", "https://api.jup.ag"),
+    )
+    assert urls == (
+        "https://custom-jup.example.com",
+        "https://lite-api.jup.ag",
+        "https://api.jup.ag",
+    )
+
+    cfg = BotConfig(
+        jupiter_api_base_url="https://dead-jup.example.com,https://backup-jup.example.com",
+        solana_rpc_url="https://dead-rpc.example.com,https://backup-rpc.example.com",
+        rugcheck_api_base_url="https://dead-rc.example.com",
+    )
+    assert cfg.jupiter_base_urls()[0] == "https://dead-jup.example.com"
+    assert "https://backup-jup.example.com" in cfg.jupiter_base_urls()
+    assert "https://lite-api.jup.ag" in cfg.jupiter_base_urls()
+    assert "https://solana-rpc.publicnode.com" in cfg.solana_rpc_urls()
+
+    # 3. Simulasi Failover Multi-Host & Health Probe (tanpa jaringan eksternal)
+    class _FakeResp:
+        def __init__(self, status_code: int, body: object):
+            self.status_code = status_code
+            self._body = body
+
+        def json(self) -> object:
+            return self._body
+
+    class _FailoverClient:
+        def __init__(self) -> None:
+            self.called_urls: list[str] = []
+
+        async def get(self, url: str, params: object = None, headers: object = None, timeout: float = 4.0) -> _FakeResp:
+            self.called_urls.append(url)
+            if "dead-jup.example.com" in url:
+                return _FakeResp(503, {})
+            if "backup-jup.example.com" in url:
+                return _FakeResp(200, {"outAmount": "123456789"})
+            if "dead-rc.example.com" in url or "api.rugcheck.xyz" in url:
+                return _FakeResp(404, {})
+            return _FakeResp(200, {"ok": True})
+
+        async def post(self, url: str, json: object = None, timeout: float = 4.0) -> _FakeResp:
+            self.called_urls.append(url)
+            if "dead-rpc.example.com" in url:
+                raise RuntimeError("DNS changed")
+            if "backup-rpc.example.com" in url:
+                return _FakeResp(
+                    200,
+                    {
+                        "result": {
+                            "value": [
+                                {"lamports": 1_500_000_000},
+                                {"lamports": 2_000_000_000},
+                                {"lamports": 800_000_000},
+                                {"lamports": 500_000_000},
+                            ]
+                        }
+                    },
+                )
+            return _FakeResp(200, {"result": "ok"})
+
+    fake_client = _FailoverClient()
+
+    async def _run_async_checks() -> None:
+        quote = await _fetch_jup_quote(
+            fake_client,  # type: ignore[arg-type]
+            SOL_MINT,
+            "Fresh6FactorCleanMint1111111111111111111pump",
+            100_000_000,
+            base_urls=cfg.jupiter_base_urls(),
+        )
+        assert quote is not None and quote["outAmount"] == "123456789"
+
+        owners = [
+            "Wa22etA2222222222222222222222222222222222222",
+            "Wa22etB2222222222222222222222222222222222222",
+            "Wa22etC2222222222222222222222222222222222222",
+            "Wa22etD2222222222222222222222222222222222222",
+        ]
+        bals = await fetch_top_holder_sol_balances(
+            fake_client,  # type: ignore[arg-type]
+            owners,
+            rpc_urls=cfg.solana_rpc_urls(),
+        )
+        assert bals == [1.5, 2.0, 0.8, 0.5]
+
+        health = await check_api_endpoints_health(fake_client, cfg)  # type: ignore[arg-type]
+        assert health["jupiter"]["ok"] is True
+        assert health["jupiter"]["active_url"] == "https://backup-jup.example.com"
+        assert health["solana_rpc"]["ok"] is True
+        assert health["solana_rpc"]["active_url"] == "https://backup-rpc.example.com"
+        assert health["rugcheck"]["ok"] is False
+        assert health["rugcheck"]["status"] == "HTTP_404"
+        assert health["rugcheck"]["env_override"] == "RUGCHECK_API_BASE_URL"
+
+    asyncio.run(_run_async_checks())
+
+
 
 
 

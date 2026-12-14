@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from dataclasses import dataclass
+from typing import Optional
+from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -192,6 +195,88 @@ def _env_bool(key: str, default: bool) -> bool:
     return raw.strip().lower() not in {"0", "false", "no", "off"}
 
 
+DEFAULT_DEXSCREENER_API_BASE = "https://api.dexscreener.com"
+DEFAULT_GECKOTERMINAL_API_BASE = "https://api.geckoterminal.com"
+DEFAULT_RUGCHECK_API_BASE = "https://api.rugcheck.xyz"
+DEFAULT_JUPITER_API_BASE = "https://lite-api.jup.ag"
+DEFAULT_JUPITER_FALLBACK_BASES: tuple[str, ...] = (
+    "https://lite-api.jup.ag",
+    "https://api.jup.ag",
+)
+DEFAULT_GOPLUS_API_BASE = "https://api.gopluslabs.io"
+DEFAULT_SOLANA_RPC_URL = "https://api.mainnet-beta.solana.com"
+DEFAULT_SOLANA_RPC_FALLBACKS: tuple[str, ...] = (
+    "https://api.mainnet-beta.solana.com",
+    "https://solana-rpc.publicnode.com",
+)
+
+
+def sanitize_api_base_url(raw: str) -> Optional[str]:
+    """
+    Validasi SSRF-safe untuk override base URL API eksternal dari Environment Variable:
+      - Wajib HTTPS
+      - Tolak kredensial user:pass@host
+      - Tolak localhost, domain internal (.local/.internal), dan IP privat/loopback/link-local/metadata
+    """
+    text = (raw or "").strip().rstrip("/")
+    if not text:
+        return None
+    try:
+        parsed = urlparse(text)
+    except Exception:
+        return None
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    host = parsed.hostname.lower().strip(".")
+    if (
+        not host
+        or host == "localhost"
+        or host.endswith(".localhost")
+        or host.endswith(".local")
+        or host.endswith(".internal")
+        or "." not in host
+    ):
+        return None
+    try:
+        ip = ipaddress.ip_address(host)
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            return None
+    except ValueError:
+        pass
+    netloc = f"{host}:{parsed.port}" if parsed.port else host
+    path = parsed.path.rstrip("/")
+    return f"https://{netloc}{path}"
+
+
+def parse_api_base_urls(raw: str, defaults: tuple[str, ...]) -> tuple[str, ...]:
+    """
+    Parse satu atau beberapa base URL dipisahkan koma (mis. 'https://primary,https://backup'),
+    validasi SSRF-safe, lalu tambahkan URL default sebagai cadangan otomatis jika belum ada.
+    """
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for part in (raw or "").split(","):
+        cleaned = sanitize_api_base_url(part)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            ordered.append(cleaned)
+    for d in defaults:
+        cleaned = sanitize_api_base_url(d)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            ordered.append(cleaned)
+    return tuple(ordered)
+
+
 @dataclass(frozen=True)
 class BotConfig:
     telegram_bot_token: str = ""
@@ -203,7 +288,12 @@ class BotConfig:
     telegram_webhook_secret: str = ""
     cron_secret: str = ""
     jupiter_api_key: str = ""
-    solana_rpc_url: str = "https://api.mainnet-beta.solana.com"
+    solana_rpc_url: str = DEFAULT_SOLANA_RPC_URL
+    dexscreener_api_base_url: str = DEFAULT_DEXSCREENER_API_BASE
+    geckoterminal_api_base_url: str = DEFAULT_GECKOTERMINAL_API_BASE
+    rugcheck_api_base_url: str = DEFAULT_RUGCHECK_API_BASE
+    jupiter_api_base_url: str = DEFAULT_JUPITER_API_BASE
+    goplus_api_base_url: str = DEFAULT_GOPLUS_API_BASE
     db_path: str = "./data/corridor_desk.db"
     upstash_redis_rest_url: str = ""
     upstash_redis_rest_token: str = ""
@@ -266,8 +356,23 @@ class BotConfig:
             cron_secret=os.getenv("CRON_SECRET", "").strip(),
             jupiter_api_key=os.getenv("JUPITER_API_KEY", "").strip(),
             solana_rpc_url=os.getenv(
-                "SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com"
-            ).strip(),
+                "SOLANA_RPC_URL", DEFAULT_SOLANA_RPC_URL
+            ).strip() or DEFAULT_SOLANA_RPC_URL,
+            dexscreener_api_base_url=os.getenv(
+                "DEXSCREENER_API_BASE_URL", DEFAULT_DEXSCREENER_API_BASE
+            ).strip() or DEFAULT_DEXSCREENER_API_BASE,
+            geckoterminal_api_base_url=os.getenv(
+                "GECKOTERMINAL_API_BASE_URL", DEFAULT_GECKOTERMINAL_API_BASE
+            ).strip() or DEFAULT_GECKOTERMINAL_API_BASE,
+            rugcheck_api_base_url=os.getenv(
+                "RUGCHECK_API_BASE_URL", DEFAULT_RUGCHECK_API_BASE
+            ).strip() or DEFAULT_RUGCHECK_API_BASE,
+            jupiter_api_base_url=os.getenv(
+                "JUPITER_API_BASE_URL", DEFAULT_JUPITER_API_BASE
+            ).strip() or DEFAULT_JUPITER_API_BASE,
+            goplus_api_base_url=os.getenv(
+                "GOPLUS_API_BASE_URL", DEFAULT_GOPLUS_API_BASE
+            ).strip() or DEFAULT_GOPLUS_API_BASE,
             db_path=resolved_db,
             upstash_redis_rest_url=redis_url,
             upstash_redis_rest_token=redis_token,
@@ -294,4 +399,31 @@ class BotConfig:
             pumpportal_min_sol_trade=_env_float("PUMPPORTAL_MIN_SOL_TRADE", 3.0, 0.5, 100.0),
             sol_price_fallback_usd=_env_float("SOL_PRICE_FALLBACK_USD", 160.0, 10.0, 2000.0),
         )
+
+    def dexscreener_base_urls(self) -> tuple[str, ...]:
+        return parse_api_base_urls(self.dexscreener_api_base_url, (DEFAULT_DEXSCREENER_API_BASE,))
+
+    def geckoterminal_base_urls(self) -> tuple[str, ...]:
+        return parse_api_base_urls(self.geckoterminal_api_base_url, (DEFAULT_GECKOTERMINAL_API_BASE,))
+
+    def rugcheck_base_urls(self) -> tuple[str, ...]:
+        return parse_api_base_urls(self.rugcheck_api_base_url, (DEFAULT_RUGCHECK_API_BASE,))
+
+    def jupiter_base_urls(self) -> tuple[str, ...]:
+        defaults = (
+            ("https://api.jup.ag", DEFAULT_JUPITER_API_BASE)
+            if self.jupiter_api_key
+            else DEFAULT_JUPITER_FALLBACK_BASES
+        )
+        raw = self.jupiter_api_base_url
+        if self.jupiter_api_key and raw.strip().rstrip("/") == DEFAULT_JUPITER_API_BASE:
+            return defaults
+        return parse_api_base_urls(raw, defaults)
+
+    def goplus_base_urls(self) -> tuple[str, ...]:
+        return parse_api_base_urls(self.goplus_api_base_url, (DEFAULT_GOPLUS_API_BASE,))
+
+    def solana_rpc_urls(self) -> tuple[str, ...]:
+        return parse_api_base_urls(self.solana_rpc_url, DEFAULT_SOLANA_RPC_FALLBACKS)
+
 

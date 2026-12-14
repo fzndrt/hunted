@@ -44,7 +44,7 @@ async def scanner_loop(
                 if w.security.passed:
                     await store.add_watchlist_mint(w.pair.mint, ttl_minutes=120)
             logger.info(
-                "Scan v6.2 Penta-Track selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | feeds=%s",
+                "Scan v6.3 Penta-Track selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | feeds=%s",
                 len(results),
                 len(ready),
                 len(watch),
@@ -105,7 +105,7 @@ async def exit_guard_loop(
         try:
             positions = await store.list_positions()
             for pos in positions:
-                live_pair = await fetch_pair_for_mint(client, pos.mint, ("exit_guard",))
+                live_pair = await fetch_pair_for_mint(client, pos.mint, ("exit_guard",), cfg=cfg)
                 if not live_pair:
                     continue
                 updated = await store.update_position_state(pos, live_pair)
@@ -170,7 +170,7 @@ async def run() -> None:
         follow_redirects=False,
     ) as client:
         sol_price_cache[0] = await fetch_live_sol_price_usd(
-            client, cfg.sol_price_fallback_usd
+            client, cfg.sol_price_fallback_usd, cfg=cfg
         )
         logger.info(
             "Corridor Desk Bot v2 aktif | DB=%s | SOL=$%.2f | Telegram=%s",

@@ -80,6 +80,17 @@ export interface SecurityAuditResult {
     holdersPerMin?: number;
     cleanViralPareto?: boolean;
     mcPerHolderUsd?: number;
+    bundleInsiderPct?: number;
+    devMints?: number | null;
+    devMigrations?: number | null;
+    organicScore?: number | null;
+    numOrganicBuyers5m?: number | null;
+    numNetBuyers5m?: number | null;
+    numTraders5m?: number | null;
+    freshWalletClusterPct?: number | null;
+    healthyWalletsCount?: number | null;
+    socialDnaVerified?: boolean;
+    freshGrad6FactorPassed?: boolean;
   };
 }
 
