@@ -148,6 +148,21 @@ export const ENTRY_CORRIDORS: CorridorDefinition[] = [
     tp1GainPct: 18,
     tp2GainPct: 35,
   },
+  {
+    id: 'F_MEGA_HYPE',
+    label: 'Jalur 5 · Mega-Hype Conviction ($850K–$150M · Jupiter Mobile)',
+    minMc: 850_000,
+    maxMc: 150_000_000,
+    nextWallMc: 250_000_000,
+    minLiqUsd: 120_000,
+    minLiqMcRatioPct: 3.5,
+    minTx24h: 1_500,
+    minAvgTicketM5Usd: 60.0,
+    minHolders: 3_500,
+    defaultStopLossPct: 20,
+    tp1GainPct: 60,
+    tp2GainPct: 150,
+  },
 ];
 
 export const TEST_BUY_LAMPORTS = 100_000_000; // 0.1 SOL

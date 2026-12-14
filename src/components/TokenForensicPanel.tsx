@@ -105,6 +105,14 @@ export function TokenForensicPanel({ token, onTrackPosition }: TokenForensicPane
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
               <span className={`font-semibold ${verdictStyle}`}>{verdictLabel}</span>
+              {token.signalTrack === 'MEGA_HYPE_CONVICTION' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono font-semibold text-purple-300">
+                    JALUR 5 · MEGA-HYPE CONVICTION
+                  </span>
+                </>
+              )}
               {token.antiTop.metrics.isSleeperRevival && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -154,7 +162,7 @@ export function TokenForensicPanel({ token, onTrackPosition }: TokenForensicPane
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 transition-colors"
           >
-            <span>Jupiter Swap</span>
+            <span>{token.signalTrack === 'MEGA_HYPE_CONVICTION' ? 'Beli di Jupiter Mobile' : 'Jupiter Swap'}</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
           <a

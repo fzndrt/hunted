@@ -102,6 +102,7 @@ async def audit_pair(
         require_veteran_swing=anti_top.is_veteran_swing,
         require_micro_scalp=anti_top.is_micro_scalp,
         require_fresh_grad=anti_top.is_fresh_grad_ignition,
+        require_mega_hype=anti_top.is_mega_hype_conviction,
     )
 
     # Layer 2B: Verifikasi Struktur Candle OHLCV asli (Anti-Pucuk Blow-Off & Klasifikasi Konsolidasi Harian)
@@ -238,12 +239,49 @@ async def run_scan_cycle(
         and not (_age_min(p) < 20.0 * 60.0 and (p.price_change_h24 >= 2_000.0 or p.price_change_h6 >= 1_200.0))
     ]
 
+    # Jalur 5 (Mega-Hype Conviction): $850K–$150M, usia >= 2 jam, LP >= $120K, Vol1h >= $200K, Vol24h >= $1M, multi-pool/komunitas!
+    mega_hype_pool = [
+        p
+        for p in candidates
+        if (
+            p.mint not in micro_mints
+            and 850_000.0 <= p.market_cap <= 150_000_000.0
+            and _age_min(p) >= 120.0
+            and p.liquidity_usd >= 120_000.0
+            and p.vol_m5 >= 20_000.0
+            and p.vol_h1 >= 200_000.0
+            and p.vol_h24 >= 1_000_000.0
+            and (p.has_socials or p.has_website)
+            and p.dex_id.strip().lower() not in BONDING_CURVE_DEX_IDS
+            and p.price_change_m5 >= 0.5
+            and p.price_change_h6 <= 180.0
+            and p.price_change_h24 <= 600.0
+            and (
+                _age_min(p) < 10_080.0
+                or p.market_cap > 10_000_000.0
+                or p.price_change_h6 > 35.0
+                or p.price_change_h24 > 65.0
+            )
+        )
+    ]
+    mega_hype_pool.sort(
+        key=lambda p: (
+            1 if "watchlist_rescan" in p.feed_sources else 0,
+            sum(1 for s in p.feed_sources if s in ORGANIC_FEED_SOURCES),
+            p.vol_h1,
+            p.vol_h24,
+        ),
+        reverse=True,
+    )
+    mega_mints = {p.mint for p in mega_hype_pool}
+
     # Jalur 2 (Veteran Swing): koin mapan usia >= 7 hari (10.080m), MC $850K–$10M, LP >= $80K, belum overextended!
     veteran_swing_pool = [
         p
         for p in candidates
         if (
-            850_000.0 <= p.market_cap <= 10_000_000.0
+            p.mint not in mega_mints
+            and 850_000.0 <= p.market_cap <= 10_000_000.0
             and _age_min(p) >= 10_080.0
             and p.liquidity_usd >= 80_000.0
             and p.vol_h1 >= 18_000.0
@@ -263,7 +301,7 @@ async def run_scan_cycle(
         reverse=True,
     )
 
-    # Bagi slot Stage-2 tanpa overlap: Jalur 3 Micro-Scalp (3) + Jalur 1 Intraday & Daily + Jalur 2 Veteran Swing (3)
+    # Bagi slot Stage-2 tanpa overlap: J4/J3 Micro (3) + J5 Mega-Hype (2) + J1 Intraday & Daily + J2 Veteran Swing (2)
     daily_pool = [p for p in eligible if _age_min(p) >= 20.0 * 60.0]
     intraday_pool = [p for p in eligible if _age_min(p) < 20.0 * 60.0]
 
@@ -271,13 +309,15 @@ async def run_scan_cycle(
     intraday_pool.sort(key=_candidate_rank, reverse=True)
 
     effective_limit = min(max_stage2, 12) if cfg.is_vercel else max_stage2
-    micro_slots = min(len(micro_scalp_pool), 4)
-    veteran_slots = min(len(veteran_swing_pool), 3)
+    micro_slots = min(len(micro_scalp_pool), 3)
+    mega_slots = min(len(mega_hype_pool), 2)
+    veteran_slots = min(len(veteran_swing_pool), 2)
     daily_slots = min(len(daily_pool), 2)
-    intraday_slots = max(0, effective_limit - micro_slots - daily_slots - veteran_slots)
+    intraday_slots = max(0, effective_limit - micro_slots - mega_slots - daily_slots - veteran_slots)
 
     to_audit: list[PairSnapshot] = (
         micro_scalp_pool[:micro_slots]
+        + mega_hype_pool[:mega_slots]
         + intraday_pool[:intraday_slots]
         + daily_pool[:daily_slots]
         + veteran_swing_pool[:veteran_slots]
@@ -286,6 +326,7 @@ async def run_scan_cycle(
         seen = {p.mint for p in to_audit}
         for p in (
             intraday_pool[intraday_slots:]
+            + mega_hype_pool[mega_slots:]
             + micro_scalp_pool[micro_slots:]
             + daily_pool[daily_slots:]
             + veteran_swing_pool[veteran_slots:]

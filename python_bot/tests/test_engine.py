@@ -3344,3 +3344,204 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
     assert not at_red.passed and not at_red.is_fresh_grad_ignition
 
 
+def test_v62_mega_hype_conviction_penta_track_zero_overlap() -> None:
+    """
+    Test v6.2 Penta-Track Zero-Overlap — JALUR 5 (MEGA_HYPE_CONVICTION · Jupiter Mobile):
+      1) Breakout Mega-Runner ($2.4M MC, usia 18 jam, Vol24h $4.5M, 5,200H, 3 pool, LP $260K)
+         -> Lolos ENTRY_READY di MEGA_HYPE_CONVICTION (SL -20% / TP1 +60% / TP2 +150%),
+            judul alert terpisah `🟣👑 <b>[JALUR 5 · MEGA-HYPE CONVICTION]`, link Jupiter Mobile,
+            dan rencana 20% Moonbag.
+      2) Established Cult Expansion ($28M MC, usia 14 hari, Vol24h $18M, 18,500H, LP $1.4M)
+         -> Lolos ENTRY_READY di MEGA_HYPE_CONVICTION (sebelumnya ditolak sebagai > $10M).
+      3) Veteran Mega-Ignition ($3.5M MC, usia 14 hari, 24h +120% > batas +65% J2)
+         -> Masuk MEGA_HYPE_CONVICTION (is_veteran_swing=False) dengan ZERO overlap vs J2.
+      4) Pengaman negatif & Routing Chat Terpisah (TELEGRAM_MEGA_HYPE_CHAT_ID):
+         - Usia < 2 jam (60m di $2M) ditolak
+         - Tanpa sosial/website ditolak
+         - Hollow shell (800 holders di $4M) ditolak di Layer 1
+         - LP tipis ($60K) ditolak
+         - Routing TELEGRAM_MEGA_HYPE_CHAT_ID terverifikasi (dedikasi vs fallback)
+    """
+    from dataclasses import replace
+
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+    from bot.structure import evaluate_candle_structure
+    from bot.telegram_notifier import TelegramNotifier, format_entry_alert
+
+    cfg = BotConfig()
+    now_ms = 1_796_200_000_000
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(GateCheck("jup_rt", "EXECUTION", "RT", True, "PASS", "-0.6%", "<=4.5%", "OK"),),
+        round_trip_loss_01_sol_pct=0.6,
+        depth_loss_1_sol_pct=1.8,
+        buy_impact_01_sol_pct=0.2,
+        sell_impact_01_sol_pct=0.4,
+    )
+
+    mega_rc = _clean_rugcheck()
+    mega_rc["score_normalised"] = 2
+    mega_rc["risks"] = []
+    mega_rc["totalHolders"] = 5_200
+    mega_rc["creatorBalance"] = 0
+    mega_rc["topHolders"] = [
+        {"owner": "MegaHypePool11111111111111111111111111111111", "pct": 10.5},  # LP vault
+        {"owner": "MegaHolder1111111111111111111111111111111111", "pct": 3.4},
+        {"owner": "MegaHolder2222222222222222222222222222222222", "pct": 2.6},
+        {"owner": "MegaHolder3333333333333333333333333333333333", "pct": 2.2},
+        {"owner": "MegaHolder4444444444444444444444444444444444", "pct": 1.9},
+        {"owner": "MegaHolder5555555555555555555555555555555555", "pct": 1.6},
+        {"owner": "MegaHolder6666666666666666666666666666666666", "pct": 1.4},
+        {"owner": "MegaHolder7777777777777777777777777777777777", "pct": 1.2},
+        {"owner": "MegaHolder8888888888888888888888888888888888", "pct": 1.1},
+        {"owner": "MegaHolder9999999999999999999999999999999999", "pct": 1.0},
+        {"owner": "MegaHolderAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "pct": 0.9},
+    ]
+    mega_rc["markets"] = [
+        {
+            "marketType": "raydium_cpmm",
+            "pubkey": "MegaHypePool11111111111111111111111111111111",
+            "lp": {
+                "baseMint": "MegaHypeMint1111111111111111111111111111pump",
+                "quoteMint": SOL_MINT,
+                "baseUSD": 130_000.0,
+                "quoteUSD": 130_000.0,
+                "lpLockedPct": 98.5,
+                "lpLockedUSD": 256_100.0,
+            },
+        }
+    ]
+
+    # --- 1. Breakout Mega-Runner ($2.4M MC, usia 18 jam) ---
+    cult_runner = _make_pair(
+        mint="MegaHypeMint1111111111111111111111111111pump",
+        pair_address="MegaHypePool11111111111111111111111111111111",
+        dex_id="raydium",
+        symbol="CULT",
+        name="Solana Cult Dog",
+        market_cap=2_400_000.0,
+        liquidity_usd=260_000.0,  # 10.8% MC >= 3.5% & >= $120K
+        vol_m5=85_000.0,
+        vol_h1=620_000.0,
+        vol_h6=2_100_000.0,
+        vol_h24=4_500_000.0,
+        buys_m5=240,
+        sells_m5=150,  # 390 tx, 61.5% buy, $218/tx
+        buys_h1=1_900,
+        sells_h1=1_300,  # 59.4% buy, $194/tx
+        buys_h6=6_200,
+        sells_h6=5_100,  # 54.9% buy
+        buys_h24=14_500,
+        sells_h24=11_500,  # 26,000 tx
+        price_change_m5=4.8,
+        price_change_h1=22.0,
+        price_change_h6=68.0,
+        price_change_h24=185.0,
+        pool_count=3,
+        has_socials=True,
+        social_count=3,
+        has_website=True,
+        pair_created_at_ms=now_ms - 18 * 60 * 60_000,  # 18 jam (< 7 hari)
+        feed_sources=("jup_organic_1h", "jup_trending_24h", "gecko_trending_1h"),
+    )
+    at_1 = evaluate_anti_top(cult_runner, cfg, now_ms=now_ms)
+    sec_1 = evaluate_security(cult_runner, mega_rc, now_ms=now_ms, require_mega_hype=at_1.is_mega_hype_conviction)
+    st_1 = evaluate_candle_structure(cult_runner, at_1, [], [], cfg)
+    audit_1 = score_and_finalize(cult_runner, sec_1, at_1, exec_ok, cfg, structure=st_1)
+
+    assert at_1.passed, f"Mega-Hype L2A failed: {[c.detail for c in at_1.checks if not c.passed]}"
+    assert at_1.is_mega_hype_conviction is True
+    assert at_1.is_veteran_swing is False
+    assert at_1.corridor_id == "CORRIDOR_F_MEGA_HYPE"
+    assert at_1.signal_track == "MEGA_HYPE_CONVICTION"
+    assert sec_1.passed, f"Mega-Hype L1 failed: {[c.detail for c in sec_1.checks if not c.passed]}"
+    assert st_1.passed, f"Mega-Hype L2B failed: {[c.detail for c in st_1.checks if not c.passed]}"
+    assert audit_1.verdict == "ENTRY_READY"
+    assert audit_1.signal_track == "MEGA_HYPE_CONVICTION"
+    assert audit_1.trade_plan is not None
+    assert audit_1.trade_plan.hard_stop_pct == 20.0
+    assert audit_1.trade_plan.tp1_pct == 60.0
+    assert audit_1.trade_plan.tp2_pct == 150.0
+
+    alert_msg = format_entry_alert(audit_1)
+    assert alert_msg.startswith("🟣👑 <b>[JALUR 5 · MEGA-HYPE CONVICTION]")
+    assert "Beli di Jupiter Mobile" in alert_msg
+    assert f"https://jup.ag/swap/{SOL_MINT}-{cult_runner.mint}" in alert_msg
+    assert "20% Moonbag" in alert_msg
+    assert "[JALUR 2" not in alert_msg
+
+    # --- 2. Established Cult Expansion ($28M MC, usia 14 hari, 18,500H, LP $1.4M) ---
+    cult_28m = replace(
+        cult_runner,
+        symbol="MEGAWIF",
+        market_cap=28_000_000.0,
+        liquidity_usd=1_400_000.0,  # 5.0% MC & >= $500K
+        vol_m5=210_000.0,
+        vol_h1=1_850_000.0,
+        vol_h6=6_400_000.0,
+        vol_h24=18_000_000.0,
+        buys_m5=520,
+        sells_m5=360,
+        buys_h1=4_200,
+        sells_h1=3_100,
+        price_change_m5=3.2,
+        price_change_h1=16.5,
+        price_change_h6=42.0,
+        price_change_h24=95.0,
+        pair_created_at_ms=now_ms - 14 * 1440 * 60_000,
+    )
+    rc_28m = {**mega_rc, "totalHolders": 18_500}
+    at_2 = evaluate_anti_top(cult_28m, cfg, now_ms=now_ms)
+    sec_2 = evaluate_security(cult_28m, rc_28m, now_ms=now_ms, require_mega_hype=at_2.is_mega_hype_conviction)
+    st_2 = evaluate_candle_structure(cult_28m, at_2, [], [], cfg)
+    audit_2 = score_and_finalize(cult_28m, sec_2, at_2, exec_ok, cfg, structure=st_2)
+    assert at_2.passed and at_2.is_mega_hype_conviction and at_2.signal_track == "MEGA_HYPE_CONVICTION"
+    assert sec_2.passed and st_2.passed and audit_2.verdict == "ENTRY_READY"
+
+    # --- 3. Veteran Mega-Ignition ($3.5M MC, usia 14 hari, 24h +120% > J2 +65%) -> ZERO OVERLAP ke J5 ---
+    vet_ignition = replace(
+        cult_runner,
+        symbol="IGNITE",
+        market_cap=3_500_000.0,
+        liquidity_usd=340_000.0,
+        price_change_m5=5.5,
+        price_change_h1=28.0,
+        price_change_h6=52.0,
+        price_change_h24=120.0,
+        pair_created_at_ms=now_ms - 14 * 1440 * 60_000,
+    )
+    at_3 = evaluate_anti_top(vet_ignition, cfg, now_ms=now_ms)
+    assert at_3.passed and at_3.is_mega_hype_conviction is True and at_3.is_veteran_swing is False
+    assert at_3.signal_track == "MEGA_HYPE_CONVICTION"
+
+    # --- 4. Pengaman Negatif & Routing Chat Terpisah ---
+    too_young = replace(cult_runner, pair_created_at_ms=now_ms - 60 * 60_000)  # 60m < 120m
+    at_young = evaluate_anti_top(too_young, cfg, now_ms=now_ms)
+    assert not at_young.passed and not at_young.is_mega_hype_conviction
+
+    no_socials = replace(cult_runner, has_socials=False, social_count=0, has_website=False)
+    at_nosoc = evaluate_anti_top(no_socials, cfg, now_ms=now_ms)
+    assert not at_nosoc.passed and not at_nosoc.is_mega_hype_conviction
+
+    thin_lp = replace(cult_runner, liquidity_usd=60_000.0)  # < $120K
+    at_thin = evaluate_anti_top(thin_lp, cfg, now_ms=now_ms)
+    assert not at_thin.passed and not at_thin.is_mega_hype_conviction
+
+    hollow_rc = {**mega_rc, "totalHolders": 800}  # < 3,500H di $2.4M
+    sec_hollow = evaluate_security(cult_runner, hollow_rc, now_ms=now_ms, require_mega_hype=True)
+    assert not sec_hollow.passed
+    assert any(c.id == "organic_holders" and not c.passed for c in sec_hollow.checks)
+
+    cfg_split = BotConfig(
+        telegram_bot_token="tok",
+        telegram_chat_id="111",
+        telegram_mega_hype_chat_id="555",
+    )
+    assert TelegramNotifier(cfg_split).target_chat_for_audit(audit_1) == "555"
+    cfg_fallback = BotConfig(telegram_bot_token="tok", telegram_chat_id="111", telegram_mega_hype_chat_id="")
+    assert TelegramNotifier(cfg_fallback).target_chat_for_audit(audit_1) == "111"
+
+
+

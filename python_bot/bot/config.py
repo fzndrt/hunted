@@ -62,6 +62,8 @@ ORGANIC_FEED_SOURCES: frozenset[str] = frozenset(
         "watchlist_rescan",
         "jup_organic_5m",
         "jup_trending_5m",
+        "jup_organic_1h",
+        "jup_trending_24h",
         "gecko_trending_5m",
         "gecko_trending_5m_p2",
         "gecko_trending_1h",
@@ -150,6 +152,16 @@ ENTRY_CORRIDORS: tuple[EntryCorridor, ...] = (
         default_tp1_pct=18.0,
         default_tp2_pct=35.0,
     ),
+    EntryCorridor(
+        corridor_id="CORRIDOR_F_MEGA_HYPE",
+        label="Jalur 5 · Mega-Hype Conviction ($850K–$150M · Jupiter Mobile)",
+        min_mc=850_000.0,
+        max_mc=150_000_000.0,
+        ceiling_mc=250_000_000.0,
+        default_hard_stop_pct=20.0,
+        default_tp1_pct=60.0,
+        default_tp2_pct=150.0,
+    ),
 )
 
 
@@ -187,6 +199,7 @@ class BotConfig:
     telegram_fresh_grad_chat_id: str = ""
     telegram_micro_chat_id: str = ""
     telegram_swing_chat_id: str = ""
+    telegram_mega_hype_chat_id: str = ""
     telegram_webhook_secret: str = ""
     cron_secret: str = ""
     jupiter_api_key: str = ""
@@ -248,6 +261,7 @@ class BotConfig:
             telegram_fresh_grad_chat_id=os.getenv("TELEGRAM_FRESH_GRAD_CHAT_ID", "").strip(),
             telegram_micro_chat_id=os.getenv("TELEGRAM_MICRO_CHAT_ID", "").strip(),
             telegram_swing_chat_id=os.getenv("TELEGRAM_SWING_CHAT_ID", "").strip(),
+            telegram_mega_hype_chat_id=os.getenv("TELEGRAM_MEGA_HYPE_CHAT_ID", "").strip(),
             telegram_webhook_secret=os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip(),
             cron_secret=os.getenv("CRON_SECRET", "").strip(),
             jupiter_api_key=os.getenv("JUPITER_API_KEY", "").strip(),

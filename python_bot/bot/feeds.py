@@ -405,6 +405,8 @@ async def discover_solana_candidates(
         "dex_token_profiles": "https://api.dexscreener.com/token-profiles/latest/v1",
         "jup_organic_5m": "https://lite-api.jup.ag/tokens/v2/toporganicscore/5m?limit=50",
         "jup_trending_5m": "https://lite-api.jup.ag/tokens/v2/toptrending/5m?limit=50",
+        "jup_organic_1h": "https://lite-api.jup.ag/tokens/v2/toporganicscore/1h?limit=50",
+        "jup_trending_24h": "https://lite-api.jup.ag/tokens/v2/toptrending/24h?limit=50",
     }
 
     dex_keys = list(dex_urls.keys())
@@ -463,7 +465,7 @@ async def discover_solana_candidates(
                     sol_seen += 1
                     if sol_seen >= 20:
                         break
-        elif key in {"jup_organic_5m", "jup_trending_5m"} and isinstance(payload, list):
+        elif key in {"jup_organic_5m", "jup_trending_5m", "jup_organic_1h", "jup_trending_24h"} and isinstance(payload, list):
             jup_added = 0
             for item in payload:
                 if not isinstance(item, dict):
@@ -471,7 +473,7 @@ async def discover_solana_candidates(
                 mc_val = _safe_float(item.get("mcap"))
                 liq_val = _safe_float(item.get("liquidity"))
                 is_grad = bool(item.get("graduatedPool")) or liq_val >= 7_000.0
-                if is_grad and 18_000.0 <= mc_val <= 10_000_000.0:
+                if is_grad and 18_000.0 <= mc_val <= 150_000_000.0:
                     add_mint(str(item.get("id") or ""), key)
                     jup_added += 1
                     if jup_added >= 25:
@@ -489,6 +491,8 @@ async def discover_solana_candidates(
             if (
                 "jup_organic_5m" in srcs
                 or "jup_trending_5m" in srcs
+                or "jup_organic_1h" in srcs
+                or "jup_trending_24h" in srcs
                 or "gecko_trending_5m" in srcs
                 or "gecko_trending_1h" in srcs
                 or "dex_token_profiles" in srcs

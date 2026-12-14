@@ -94,7 +94,8 @@ export function evaluateSecurityLayer(
   minHoldersRequired: number,
   isVeteranSwing = false,
   isMicroScalp = false,
-  isFreshGrad = false
+  isFreshGrad = false,
+  isMegaHype = false
 ): SecurityAuditResult {
   const checks: GateCheck[] = [];
   const vetoReasons: string[] = [];
@@ -247,7 +248,7 @@ export function evaluateSecurityLayer(
   const supplyRaw = asNum(rug.token?.supply, 0);
   const creatorBalRaw = asNum(rug.creatorBalance, 0);
   const creatorBalancePct = supplyRaw > 0 ? (creatorBalRaw / supplyRaw) * 100 : 0;
-  const maxCreatorPct = isVeteranSwing || isFreshGrad ? 1.0 : isMicroScalp ? 2.0 : 2.5;
+  const maxCreatorPct = isVeteranSwing || isFreshGrad ? 1.0 : isMegaHype ? 1.5 : isMicroScalp ? 2.0 : 2.5;
   const creatorOk = creatorBalancePct <= maxCreatorPct;
 
   checks.push({
@@ -337,7 +338,7 @@ export function evaluateSecurityLayer(
   }
 
   const minLockPctReq = isFreshGrad ? 90 : 80;
-  const minLockedUsdReq = isVeteranSwing ? 80_000 : isFreshGrad ? 12_000 : 18_000;
+  const minLockedUsdReq = isMegaHype ? 120_000 : isVeteranSwing ? 80_000 : isFreshGrad ? 12_000 : 18_000;
   const lpLockOk =
     lpLockedPct === null
       ? !isFreshGrad
@@ -420,14 +421,18 @@ export function evaluateSecurityLayer(
     top10PurePct <= 28.0 &&
     totalHolders >= 1000;
 
-  const maxSingleAllowed = isVeteranSwing
+  const maxSingleAllowed = isMegaHype
+    ? 5.5
+    : isVeteranSwing
     ? 3.5
     : cleanViralPareto
     ? 11.0
     : totalHolders >= 2000 && insiderHoldersCount === 0 && (rugScoreVal === null || rugScoreVal <= 15)
     ? 8.0
     : 6.5;
-  const top10Ceiling = isVeteranSwing
+  const top10Ceiling = isMegaHype
+    ? 24.0
+    : isVeteranSwing
     ? 18.0
     : outsidePoolPct >= 80 && totalHolders >= 1000 && insiderHoldersCount === 0 && maxSinglePurePct <= maxSingleAllowed
     ? Math.min(30.0, outsidePoolPct * 0.32)
@@ -436,7 +441,13 @@ export function evaluateSecurityLayer(
   const spotMcVal = asNum(pair.marketCap) || asNum(pair.fdv);
   const mcPerHolderUsd = totalHolders > 0 && spotMcVal > 0 ? Number((spotMcVal / totalHolders).toFixed(1)) : 0;
   const isDailyToken = ageMin >= 20 * 60;
-  const maxMcPerHolder = isVeteranSwing
+  const megaHypeMinHolders =
+    spotMcVal >= 20_000_000 ? 10_000 : spotMcVal >= 5_000_000 ? 6_000 : 3_500;
+  const megaHypeMaxMcPerHolder =
+    spotMcVal >= 20_000_000 ? 3_000 : spotMcVal >= 5_000_000 ? 2_500 : 1_500;
+  const maxMcPerHolder = isMegaHype
+    ? megaHypeMaxMcPerHolder
+    : isVeteranSwing
     ? 650
     : isFreshGrad
     ? 180
@@ -447,7 +458,9 @@ export function evaluateSecurityLayer(
     : spotMcVal >= 110_000
     ? 240
     : 260;
-  const effectiveMinHolders = isVeteranSwing
+  const effectiveMinHolders = isMegaHype
+    ? Math.max(megaHypeMinHolders, minHoldersRequired)
+    : isVeteranSwing
     ? Math.max(2_500, minHoldersRequired)
     : isFreshGrad
     ? Math.max(180, minHoldersRequired)
@@ -475,10 +488,10 @@ export function evaluateSecurityLayer(
   const dangerRisksCount = Array.isArray(rug.risks)
     ? rug.risks.filter((r) => ['danger', 'error', 'critical'].includes(String(r?.level ?? '').toLowerCase())).length
     : 0;
-  const maxRcScore = isVeteranSwing || isFreshGrad ? 5 : isMicroScalp ? 15 : 35;
+  const maxRcScore = isVeteranSwing || isFreshGrad ? 5 : isMegaHype ? 10 : isMicroScalp ? 15 : 35;
   const badRcScore = rugScoreVal !== null && rugScoreVal > maxRcScore;
   const strictRisksFail = (isVeteranSwing || isFreshGrad) && warnOrDangerRisks > 0;
-  const microDangerFail = isMicroScalp && dangerRisksCount > 0;
+  const microDangerFail = (isMicroScalp || isMegaHype) && dangerRisksCount > 0;
   const rugIntegrityOk = toxicRisks.length === 0 && !badRcScore && !strictRisksFail && !microDangerFail;
 
   checks.push({
@@ -490,7 +503,9 @@ export function evaluateSecurityLayer(
     actual: rugIntegrityOk
       ? `Score ${rugScoreVal ?? 'N/A'} · Bersih`
       : `Score ${rugScoreVal ?? 'N/A'} · ${toxicRisks.join(', ') || (strictRisksFail ? `${warnOrDangerRisks} risk` : microDangerFail ? `${dangerRisksCount} danger` : `Skor > ${maxRcScore}`)}`,
-    threshold: isVeteranSwing
+    threshold: isMegaHype
+      ? 'Jalur 5 Mega-Hype: RC Score <= 10 & 0 danger risks'
+      : isVeteranSwing
       ? 'Veteran Swing: RC Score <= 5 & 0 warning/danger risks'
       : isFreshGrad
       ? 'Jalur 4 Fresh-Grad: RC Score <= 5 & 0 warning/danger risks'
@@ -507,13 +522,14 @@ export function evaluateSecurityLayer(
 
   const isNanoSwarm =
     !isVeteranSwing &&
+    !isMegaHype &&
     ((outsidePoolPct >= 65 &&
       (top10PurePct < 5.2 || maxSinglePurePct < 0.65 || (outsidePoolPct >= 70 && rank5PurePct < 0.45))) ||
       (totalHolders >= 500 && pureHolders.length >= 5 && top10PurePct < 3.5));
   const isCabalConcentrated =
     top10PurePct > top10Ceiling || maxSinglePurePct > maxSingleAllowed || insiderHoldersCount >= 3;
   const holdersEnough =
-    (totalHolders === 0 && !isMicroScalp && !isFreshGrad && !isVeteranSwing) ||
+    (totalHolders === 0 && !isMicroScalp && !isFreshGrad && !isVeteranSwing && !isMegaHype) ||
     (totalHolders >= effectiveMinHolders && holderDensityOk);
 
   // Detect identical twin-wallet split clusters (>= 4 wallets within 0.015% of each other)

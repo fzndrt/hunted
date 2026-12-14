@@ -57,18 +57,19 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
     alert_diagnostics: list[dict] = []
 
     async with httpx.AsyncClient(
-        headers={"User-Agent": "CorridorDeskVercel/6.1"},
+        headers={"User-Agent": "CorridorDeskVercel/6.2"},
         follow_redirects=False,
     ) as client:
         # 1. Tarik Watchlist Auto-Rescan (koin lolos L1 Security yang sempat WAIT_DIP 2 jam terakhir)
         watchlist_mints = await store.list_watchlist_mints(limit=15)
 
-        # 2. Jalankan siklus pemindaian Quad-Track (J4 Fresh-Grad + J3 Micro-Scalp + J1 Micro-Cap + J2 Veteran)
+        # 2. Jalankan siklus pemindaian Penta-Track (J5 Mega-Hype + J4 Fresh-Grad + J3 Micro + J1 Micro-Cap + J2 Veteran)
         results, feed_notes = await run_scan_cycle(
             client, cfg, max_stage2=12, watchlist_mints=watchlist_mints
         )
         ready = [r for r in results if r.verdict == "ENTRY_READY"]
         watch = [r for r in results if r.verdict == "WATCH_PULLBACK"]
+        mega_hype_ready = [r for r in ready if r.signal_track == "MEGA_HYPE_CONVICTION"]
         fresh_grad_ready = [r for r in ready if r.signal_track == "FRESH_GRAD_IGNITION"]
         micro_ready = [r for r in ready if r.signal_track == "MICRO_SCALP"]
         early_ready = [r for r in ready if r.signal_track == "EARLY_MICROCAP"]
@@ -81,12 +82,16 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
 
         for audit in ready:
             alert_kind = (
-                "VETERAN_SWING"
-                if audit.signal_track == "VETERAN_SWING"
+                "MEGA_HYPE_CONVICTION"
+                if audit.signal_track == "MEGA_HYPE_CONVICTION"
                 else (
-                    "FRESH_GRAD_IGNITION"
-                    if audit.signal_track == "FRESH_GRAD_IGNITION"
-                    else ("MICRO_SCALP" if audit.signal_track == "MICRO_SCALP" else "ENTRY_READY")
+                    "VETERAN_SWING"
+                    if audit.signal_track == "VETERAN_SWING"
+                    else (
+                        "FRESH_GRAD_IGNITION"
+                        if audit.signal_track == "FRESH_GRAD_IGNITION"
+                        else ("MICRO_SCALP" if audit.signal_track == "MICRO_SCALP" else "ENTRY_READY")
+                    )
                 )
             )
             target_chat = tg.target_chat_for_audit(audit)
@@ -160,13 +165,14 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
 
     return {
         "ok": True,
-        "engine_version": "6.1",
+        "engine_version": "6.2",
         "storage_mode": getattr(store, "mode", "sqlite"),
         "telegram_enabled": tg.enabled,
         "telegram_last_error": tg.last_error or None,
         "watchlist_rescanned": len(watchlist_mints),
         "audited": len(results),
         "entry_ready": len(ready),
+        "mega_hype_ready": len(mega_hype_ready),
         "fresh_grad_ready": len(fresh_grad_ready),
         "micro_scalp_ready": len(micro_ready),
         "early_microcap_ready": len(early_ready),
@@ -184,6 +190,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
                 "mint": r.pair.mint,
                 "score": r.total_score,
                 "signal_track": r.signal_track,
+                "mega_hype_conviction": r.anti_top.is_mega_hype_conviction,
                 "fresh_grad_ignition": r.anti_top.is_fresh_grad_ignition,
                 "micro_scalp": r.anti_top.is_micro_scalp,
                 "sleeper_revival": r.anti_top.is_sleeper_revival,

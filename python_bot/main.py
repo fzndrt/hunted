@@ -44,7 +44,7 @@ async def scanner_loop(
                 if w.security.passed:
                     await store.add_watchlist_mint(w.pair.mint, ttl_minutes=120)
             logger.info(
-                "Scan v6.1 Quad-Track selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | feeds=%s",
+                "Scan v6.2 Penta-Track selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | feeds=%s",
                 len(results),
                 len(ready),
                 len(watch),
@@ -53,12 +53,16 @@ async def scanner_loop(
             )
             for audit in ready:
                 alert_kind = (
-                    "VETERAN_SWING"
-                    if audit.signal_track == "VETERAN_SWING"
+                    "MEGA_HYPE_CONVICTION"
+                    if audit.signal_track == "MEGA_HYPE_CONVICTION"
                     else (
-                        "FRESH_GRAD_IGNITION"
-                        if audit.signal_track == "FRESH_GRAD_IGNITION"
-                        else ("MICRO_SCALP" if audit.signal_track == "MICRO_SCALP" else "ENTRY_READY")
+                        "VETERAN_SWING"
+                        if audit.signal_track == "VETERAN_SWING"
+                        else (
+                            "FRESH_GRAD_IGNITION"
+                            if audit.signal_track == "FRESH_GRAD_IGNITION"
+                            else ("MICRO_SCALP" if audit.signal_track == "MICRO_SCALP" else "ENTRY_READY")
+                        )
                     )
                 )
                 target_chat = tg.target_chat_for_audit(audit)

@@ -432,6 +432,7 @@ def evaluate_security(
     require_veteran_swing: bool = False,
     require_micro_scalp: bool = False,
     require_fresh_grad: bool = False,
+    require_mega_hype: bool = False,
 ) -> SecurityResult:
     checks: list[GateCheck] = []
 
@@ -613,7 +614,9 @@ def evaluate_security(
         non_protocol_holders.append(pct)
 
     max_dev_allowed = (
-        1.0 if (require_veteran_swing or require_fresh_grad) else (2.0 if require_micro_scalp else 2.5)
+        1.0
+        if (require_veteran_swing or require_fresh_grad)
+        else (1.5 if require_mega_hype else (2.0 if require_micro_scalp else 2.5))
     )
     dev_ok = dev_pct <= max_dev_allowed
     checks.append(
@@ -633,9 +636,13 @@ def evaluate_security(
         )
     )
 
-    # 7. LP Lock: J4 Fresh-Grad WAJIB >= 90% (atau >= $12K locked), J2 Veteran >= $80K, lainnya >= 80% atau >= $18K
+    # 7. LP Lock: J5 Mega-Hype >= 80% atau >= $120K locked, J4 Fresh-Grad >= 90% (atau >= $12K), J2 Veteran >= $80K
     min_lp_lock_pct_req = 90.0 if require_fresh_grad else 80.0
-    min_locked_usd_req = 80_000.0 if require_veteran_swing else (12_000.0 if require_fresh_grad else 18_000.0)
+    min_locked_usd_req = (
+        120_000.0
+        if require_mega_hype
+        else (80_000.0 if require_veteran_swing else (12_000.0 if require_fresh_grad else 18_000.0))
+    )
     lp_ok = best_lp_lock_pct >= min_lp_lock_pct_req or best_lp_lock_usd >= min_locked_usd_req
     if lp_ok:
         lp_detail = (
@@ -679,9 +686,19 @@ def evaluate_security(
         age_min = 60.0
     holders_per_min = round(total_holders / age_min, 2) if total_holders > 0 else 0.0
 
-    # 8. Minimum Organic Holder Depth & Holder Density Ratio (v6.0 Quad-Track: J4 Fresh-Grad + J3 Micro-Scalp + J1 + J2)
+    # 8. Minimum Organic Holder Depth & Holder Density Ratio (v6.2 Penta-Track: J5 Mega-Hype + J4 + J3 + J1 + J2)
     is_daily_token = age_min >= 20.0 * 60.0
-    if require_veteran_swing:
+    if require_mega_hype:
+        if pair.market_cap >= 20_000_000.0:
+            min_holders_req = 10_000
+            max_mc_per_holder = 3_000.0
+        elif pair.market_cap >= 5_000_000.0:
+            min_holders_req = 6_000
+            max_mc_per_holder = 2_500.0
+        else:
+            min_holders_req = 3_500
+            max_mc_per_holder = 1_500.0
+    elif require_veteran_swing:
         min_holders_req = 2_500
         max_mc_per_holder = 650.0
     elif require_fresh_grad:
@@ -741,11 +758,13 @@ def evaluate_security(
         ):
             toxic_risk_names.append(str(r.get("name", "risk")))
     max_rc_allowed = (
-        5 if (require_veteran_swing or require_fresh_grad) else (15 if require_micro_scalp else 35)
+        5
+        if (require_veteran_swing or require_fresh_grad)
+        else (10 if require_mega_hype else (15 if require_micro_scalp else 35))
     )
     bad_rc_score = rc_score is not None and rc_score > max_rc_allowed
     veteran_zero_risk_ok = (not (require_veteran_swing or require_fresh_grad)) or (warn_or_danger_risks_early == 0)
-    micro_zero_danger_ok = (not require_micro_scalp) or (
+    micro_zero_danger_ok = (not (require_micro_scalp or require_mega_hype)) or (
         sum(1 for r in risks if str(r.get("level", "")).lower() in {"danger", "error", "critical"}) == 0
     )
     rugcheck_integrity_ok = (
@@ -795,6 +814,7 @@ def evaluate_security(
             and not require_veteran_swing
             and not require_micro_scalp
             and not require_fresh_grad
+            and not require_mega_hype
         )
         or (total_holders >= min_holders_req and fasttrack_clean_ok and holder_density_ok)
     )
@@ -871,6 +891,9 @@ def evaluate_security(
     if require_veteran_swing:
         max_top1_allowed = 3.5
         max_top10_allowed = 18.0
+    elif require_mega_hype:
+        max_top1_allowed = 5.5
+        max_top10_allowed = 24.0
     elif clean_viral_pareto:
         max_top1_allowed = 11.0
         max_top10_allowed = 30.0

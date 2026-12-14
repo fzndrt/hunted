@@ -8,7 +8,13 @@ from typing import Literal, Optional
 LayerName = Literal["SECURITY", "ANTI_TOP", "STRUCTURE", "EXECUTION"]
 CheckSeverity = Literal["PASS", "WAIT_DIP", "VETO"]
 Verdict = Literal["ENTRY_READY", "WATCH_PULLBACK", "REJECTED"]
-SignalTrack = Literal["FRESH_GRAD_IGNITION", "MICRO_SCALP", "EARLY_MICROCAP", "VETERAN_SWING"]
+SignalTrack = Literal[
+    "FRESH_GRAD_IGNITION",
+    "MICRO_SCALP",
+    "EARLY_MICROCAP",
+    "VETERAN_SWING",
+    "MEGA_HYPE_CONVICTION",
+]
 StructureRegime = Literal[
     "CONTINUATION_BREAKOUT",
     "PULLBACK_RECLAIM",
@@ -141,6 +147,7 @@ class AntiTopResult:
     is_fresh_grad_ignition: bool = False
     is_micro_scalp: bool = False
     is_veteran_swing: bool = False
+    is_mega_hype_conviction: bool = False
     signal_track: SignalTrack = "EARLY_MICROCAP"
 
 

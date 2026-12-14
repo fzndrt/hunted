@@ -72,13 +72,18 @@ def _evaluate_intraday_ohlcv(
 
     if len(candles_5m) < 4:
         # v6.1 Fallback ketat: JANGAN pernah loloskan koin tanpa OHLCV jika 5m tidak hijau kuat & buyer dominan
-        min_fallback_m5 = 1.5 if anti_top.is_fresh_grad_ignition else 2.0
+        min_fallback_m5 = 1.0 if anti_top.is_mega_hype_conviction else (1.5 if anti_top.is_fresh_grad_ignition else 2.0)
         safe_snapshot = (
             anti_top.p_m5 >= min_fallback_m5
-            and anti_top.buy_ratio_5m_pct >= 54.0
-            and anti_top.buy_ratio_1h_pct >= 53.0
+            and anti_top.buy_ratio_5m_pct >= (52.0 if anti_top.is_mega_hype_conviction else 54.0)
+            and anti_top.buy_ratio_1h_pct >= (52.0 if anti_top.is_mega_hype_conviction else 53.0)
             and (
                 (
+                    anti_top.is_mega_hype_conviction
+                    and pair.vol_m5 >= 20_000.0
+                    and pair.vol_h1 >= 200_000.0
+                )
+                or (
                     anti_top.is_fresh_grad_ignition
                     and anti_top.buy_ratio_5m_pct >= 56.0
                     and pair.vol_m5 >= 15_000.0
@@ -352,6 +357,7 @@ def _evaluate_intraday_ohlcv(
         and run_from_low_5m_pct >= 280.0
         and (not had_prior_pullback_base)
         and (not is_mega_viral_institutional)
+        and (not (anti_top.is_mega_hype_conviction and drawdown_from_peak_pct >= 4.0))
     )
 
     is_small_mc_revival_base = pair.market_cap <= 92_000.0 and anti_top.p_h24 <= 250.0
@@ -587,7 +593,18 @@ def _evaluate_daily_consolidation_ohlcv(
 
     if len(candles_1h) < 8:
         # Fallback jika data 1h belum cukup: cek multi-timeframe 6h/1h/5m
-        if anti_top.is_veteran_swing:
+        if anti_top.is_mega_hype_conviction:
+            bullish_snap = (
+                anti_top.buy_ratio_6h_pct >= 50.0
+                and anti_top.buy_ratio_1h_pct >= 52.0
+                and anti_top.buy_ratio_5m_pct >= 52.0
+                and anti_top.p_m5 >= 0.5
+                and -5.0 <= anti_top.p_h1 <= 65.0
+                and anti_top.p_h24 <= 600.0
+                and pair.vol_h1 >= 200_000.0
+                and pair.vol_h24 >= 1_000_000.0
+            )
+        elif anti_top.is_veteran_swing:
             bullish_snap = (
                 anti_top.buy_ratio_6h_pct >= 50.0
                 and anti_top.buy_ratio_1h_pct >= 53.0
@@ -790,7 +807,22 @@ def _evaluate_daily_consolidation_ohlcv(
         and anti_top.buy_ratio_1h_pct >= 53.0
     )
 
-    trigger_passed = bullish_breakout_ready or veteran_swing_pullback_reclaim
+    mega_hype_pullback_reclaim = (
+        anti_top.is_mega_hype_conviction
+        and (not is_bearish_distribution)
+        and higher_low_intact
+        and (6.0 <= r12_range_pct <= 60.0)
+        and ((3.0 <= dd_from_24h_peak_pct <= 35.0) or (50.0 <= r12_pos_pct <= 125.0))
+        and latest_1h_body_pct >= 1.5
+        and avg_upper_wick_pct < 38.0
+        and green_vol_share_pct >= 48.0
+        and green_vol_4h_pct >= 52.0
+        and veteran_vol_exp >= 1.10
+        and anti_top.buy_ratio_6h_pct >= 50.0
+        and anti_top.buy_ratio_1h_pct >= 52.0
+    )
+
+    trigger_passed = bullish_breakout_ready or veteran_swing_pullback_reclaim or mega_hype_pullback_reclaim
 
     # Jika tidak bearish, tetapi belum memenuhi syarat breakout (masih di tengah box atau volume belum bangun)
     if is_bearish_distribution:
@@ -801,6 +833,12 @@ def _evaluate_daily_consolidation_ohlcv(
         breakout_detail = (
             f"BREAKOUT AKUMULASI HARIAN: Box ketat {base_range_pct:.0f}%, Higher-Low utuh, "
             f"harga di posisi {range_position_pct:.0f}% box, volume ekspansi {vol_expansion_ratio:.2f}x."
+        )
+    elif mega_hype_pullback_reclaim:
+        breakout_sev = "PASS"
+        breakout_detail = (
+            f"MEGA-HYPE CONVICTION RECLAIM: Kotak 12h {r12_range_pct:.0f}% (DD -{dd_from_24h_peak_pct:.1f}%), "
+            f"reclaim 1h {latest_1h_body_pct:+.1f}%, GreenVol4h {green_vol_4h_pct:.0f}%, vol {veteran_vol_exp:.2f}x."
         )
     elif veteran_swing_pullback_reclaim:
         breakout_sev = "PASS"
@@ -826,17 +864,25 @@ def _evaluate_daily_consolidation_ohlcv(
             id="daily_breakout_trigger",
             layer="STRUCTURE",
             label=(
-                "Trigger Veteran Swing Breakout / Pullback Reclaim (1h OHLCV)"
-                if anti_top.is_veteran_swing
-                else "Trigger Breakout Konsolidasi Harian (1h OHLCV)"
+                "Trigger Mega-Hype Conviction Breakout / Reclaim (1h OHLCV)"
+                if anti_top.is_mega_hype_conviction
+                else (
+                    "Trigger Veteran Swing Breakout / Pullback Reclaim (1h OHLCV)"
+                    if anti_top.is_veteran_swing
+                    else "Trigger Breakout Konsolidasi Harian (1h OHLCV)"
+                )
             ),
             passed=trigger_passed,
             severity=breakout_sev,
             actual=f"Box24h {base_range_pct:.0f}% · Box12h {r12_range_pct:.0f}% · Pos {range_position_pct:.0f}% · Vol {veteran_vol_exp:.2f}x",
             threshold=(
-                "Box24h 6–58% Breakout ATAU Veteran 12h Pullback Reclaim (1h>=+2%, GreenVol4h>=55%, Vol>=1.15x)"
-                if anti_top.is_veteran_swing
-                else "Box 6–58%, Pos 62–125%, HL=Ya, GreenVol>=52%, Vol>=1.45x"
+                "Mega-Hype 12h Reclaim/Breakout (1h>=+1.5%, GreenVol4h>=52%, Vol>=1.10x)"
+                if anti_top.is_mega_hype_conviction
+                else (
+                    "Box24h 6–58% Breakout ATAU Veteran 12h Pullback Reclaim (1h>=+2%, GreenVol4h>=55%, Vol>=1.15x)"
+                    if anti_top.is_veteran_swing
+                    else "Box 6–58%, Pos 62–125%, HL=Ya, GreenVol>=52%, Vol>=1.45x"
+                )
             ),
             detail=breakout_detail,
         )
@@ -850,6 +896,12 @@ def _evaluate_daily_consolidation_ohlcv(
         summary = (
             f"Akumulasi Harian Breakout · Box {base_range_pct:.0f}% · Pos {range_position_pct:.0f}% · "
             f"GreenVol {green_vol_share_pct:.0f}% · Vol {vol_expansion_ratio:.1f}x"
+        )
+    elif mega_hype_pullback_reclaim:
+        regime = "PULLBACK_RECLAIM"
+        summary = (
+            f"Mega-Hype Conviction Reclaim · Box12h {r12_range_pct:.0f}% · DD -{dd_from_24h_peak_pct:.1f}% · "
+            f"GreenVol4h {green_vol_4h_pct:.0f}% · Vol {veteran_vol_exp:.1f}x"
         )
     elif veteran_swing_pullback_reclaim:
         regime = "PULLBACK_RECLAIM"

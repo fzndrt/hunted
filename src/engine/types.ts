@@ -4,7 +4,8 @@ export type SignalTrack =
   | 'FRESH_GRAD_IGNITION'
   | 'MICRO_SCALP'
   | 'EARLY_MICROCAP'
-  | 'VETERAN_SWING';
+  | 'VETERAN_SWING'
+  | 'MEGA_HYPE_CONVICTION';
 
 export type CorridorId =
   | 'M_MICRO_SCALP'
@@ -13,6 +14,7 @@ export type CorridorId =
   | 'C_MID_EXPANSION'
   | 'D_VIRAL_BASE'
   | 'E_VETERAN_SWING'
+  | 'F_MEGA_HYPE'
   | 'RED_ZONE';
 
 export interface ScanConfig {
@@ -125,6 +127,7 @@ export interface AntiTopResult {
     isMicroScalp?: boolean;
     isFreshGradIgnition?: boolean;
     isVeteranSwing?: boolean;
+    isMegaHypeConviction?: boolean;
     signalTrack?: SignalTrack;
   };
 }

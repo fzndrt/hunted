@@ -38,7 +38,11 @@ def build_trade_plan(
     )
     base_mc = max(anti_top.projected_entry_mc, anti_top.spot_mc, 1.0)
     tp2_mc_override: Optional[float] = None
-    if anti_top.is_veteran_swing:
+    if anti_top.is_mega_hype_conviction:
+        # Jalur 5 (Mega-Hype Conviction · Jupiter Mobile): Hold bertahap + 20% Moonbag (SL -20%, TP1 +60%, TP2 +150%)
+        max_safe_entry_mc = min(corridor.max_mc, base_mc * 1.06)
+        sl_pct, tp1_pct, tp2_pct = 20.0, 60.0, 150.0
+    elif anti_top.is_veteran_swing:
         # Jalur 2 (Veteran Swing): keluar-masuk disiplin puluhan persen (SL -10%, TP1 +18%, TP2 +35%)
         max_safe_entry_mc = min(corridor.max_mc, base_mc * 1.04)
         sl_pct, tp1_pct, tp2_pct = 10.0, 18.0, 35.0
@@ -104,7 +108,12 @@ def score_and_finalize(
         elif (security.dev_pct or 100.0) <= 2.0:
             p1 += 2
         # Densitas Holder (Anti-Hollow-Shell)
-        if anti_top.is_veteran_swing:
+        if anti_top.is_mega_hype_conviction:
+            if 0.0 < security.mc_per_holder_usd <= 1_200.0 and security.total_holders >= 5_000:
+                p1 += 4
+            elif 0.0 < security.mc_per_holder_usd <= 2_500.0 and security.total_holders >= 3_500:
+                p1 += 3
+        elif anti_top.is_veteran_swing:
             if 0.0 < security.mc_per_holder_usd <= 500.0 and security.total_holders >= 2_500 and (security.top10_pct or 100.0) <= 15.0:
                 p1 += 4
             elif 0.0 < security.mc_per_holder_usd <= 650.0:
@@ -115,7 +124,12 @@ def score_and_finalize(
             p1 += 3
         elif 0.0 < security.mc_per_holder_usd <= 280.0:
             p1 += 1
-        if anti_top.is_micro_scalp or anti_top.is_fresh_grad_ignition:
+        if anti_top.is_mega_hype_conviction:
+            if security.total_holders >= 6_000:
+                p1 += 4
+            elif security.total_holders >= 3_500:
+                p1 += 3
+        elif anti_top.is_micro_scalp or anti_top.is_fresh_grad_ignition:
             if security.total_holders >= 250 or security.holders_per_min >= 4.0:
                 p1 += 4
             elif security.total_holders >= 180:
@@ -130,9 +144,9 @@ def score_and_finalize(
         p1 = sum(2 for c in security.checks if c.passed)
         p1 = min(p1, 10)
 
-    # Pilar 2: Posisi Entry (Corridor M, A–E) & Headroom (20 poin)
+    # Pilar 2: Posisi Entry (Corridor M, A–F) & Headroom (20 poin)
     p2 = 0
-    if anti_top.corridor_id in {"CORRIDOR_M_MICRO_SCALP", "CORRIDOR_A_EARLY"}:
+    if anti_top.corridor_id in {"CORRIDOR_M_MICRO_SCALP", "CORRIDOR_A_EARLY", "CORRIDOR_F_MEGA_HYPE"}:
         p2 += 11
     elif anti_top.corridor_id in {"CORRIDOR_B_POST100K", "CORRIDOR_E_VETERAN_SWING"}:
         p2 += 10
@@ -147,7 +161,22 @@ def score_and_finalize(
 
     # Pilar 3: Momentum Hijau, Dominasi Buyer & Viral Demand Velocity (25 poin)
     p3 = 0
-    if anti_top.is_veteran_swing:
+    if anti_top.is_mega_hype_conviction:
+        if 0.5 <= anti_top.p_m5 <= 18.0:
+            p3 += 6
+        if anti_top.buy_ratio_5m_pct >= 55.0 or anti_top.buy_ratio_1h_pct >= 55.0:
+            p3 += 6
+        elif anti_top.buy_ratio_5m_pct >= 52.0 and anti_top.buy_ratio_1h_pct >= 52.0:
+            p3 += 5
+        if pair.vol_h24 >= 3_000_000.0 or pair.vol_h1 >= 450_000.0:
+            p3 += 7
+        elif pair.vol_h24 >= 1_000_000.0 and pair.vol_h1 >= 200_000.0:
+            p3 += 6
+        if anti_top.avg_ticket_5m_usd >= 100.0 or anti_top.avg_ticket_1h_usd >= 90.0:
+            p3 += 6
+        elif anti_top.avg_ticket_5m_usd >= 60.0:
+            p3 += 5
+    elif anti_top.is_veteran_swing:
         if 0.8 <= anti_top.p_m5 <= 12.0:
             p3 += 6
         elif 0.0 <= anti_top.p_m5 < 0.8:
@@ -214,7 +243,12 @@ def score_and_finalize(
             p4 += 4
         else:
             p4 += 3
-        if anti_top.is_veteran_swing:
+        if anti_top.is_mega_hype_conviction:
+            if anti_top.liq_usd >= 250_000.0 or anti_top.liq_mc_ratio_pct >= 5.0:
+                p4 += 3
+            elif anti_top.liq_usd >= 120_000.0:
+                p4 += 2
+        elif anti_top.is_veteran_swing:
             if anti_top.liq_usd >= 120_000.0 or anti_top.liq_mc_ratio_pct >= 6.0:
                 p4 += 3
             elif anti_top.liq_usd >= 80_000.0:
@@ -231,7 +265,11 @@ def score_and_finalize(
     organic_feeds_count = sum(1 for s in pair.feed_sources if s in ORGANIC_FEED_SOURCES)
     total_pools = max(int(pair.pool_count or 1), int(security.active_markets_count or 1))
     chart_pts = 0
-    if anti_top.is_veteran_swing and structure is not None and structure.passed:
+    if anti_top.is_mega_hype_conviction and (structure is None or structure.passed):
+        chart_pts = 6
+        regime_lbl = structure.regime if structure is not None else "CULT_BREAKOUT"
+        p5_summary = f"MEGA-HYPE CULT ({regime_lbl} · {total_pools} pool · Vol24h ${pair.vol_h24:,.0f})"
+    elif anti_top.is_veteran_swing and structure is not None and structure.passed:
         chart_pts = 6
         age_days = anti_top.age_minutes / 1440.0
         p5_summary = f"VETERAN SWING ({age_days:.0f}hri · {structure.regime} · GreenVol {structure.green_vol_share_pct:.0f}%)"
@@ -314,7 +352,13 @@ def score_and_finalize(
     elif anti_top.passed and structure_ok and execution.passed and total_score >= cfg.min_score:
         verdict = "ENTRY_READY"
         trade_plan = build_trade_plan(anti_top, structure)
-        if anti_top.is_veteran_swing:
+        if anti_top.is_mega_hype_conviction:
+            regime_tag = structure.regime if structure else "CULT_BREAKOUT"
+            headline = (
+                f"[JALUR 5 · MEGA-HYPE CONVICTION] ({total_score}/100 · {regime_tag} · {security.total_holders:,}H · Vol24h ${pair.vol_h24:,.0f}) — "
+                f"Jupiter Mobile Ready · TP1 +{trade_plan.tp1_pct:.0f}% / TP2 +{trade_plan.tp2_pct:.0f}% + 20% Moonbag, SL -{trade_plan.hard_stop_pct:.0f}%."
+            )
+        elif anti_top.is_veteran_swing:
             age_days = anti_top.age_minutes / 1440.0
             regime_tag = structure.regime if structure else "SWING_BREAKOUT"
             headline = (

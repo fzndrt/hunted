@@ -333,7 +333,8 @@ export async function auditSinglePair(
     minHolders,
     Boolean(antiTop.metrics.isVeteranSwing),
     Boolean(antiTop.metrics.isMicroScalp),
-    Boolean(antiTop.metrics.isFreshGradIgnition)
+    Boolean(antiTop.metrics.isFreshGradIgnition),
+    Boolean(antiTop.metrics.isMegaHypeConviction)
   );
   const { verdict, verdictHeadline, totalScore, pillars, tradePlan } = computeScoreAndVerdict(
     security,
@@ -478,6 +479,8 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     dsProfiles,
     jupOrganic5m,
     jupTrending5m,
+    jupOrganic1h,
+    jupTrending24h,
   ] = await Promise.all([
     fetchGeckoStaggered(),
     fetchJsonWithTimeout<{ pairs?: DexPairLike[] }>(
@@ -506,6 +509,14 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     ),
     fetchJsonWithTimeout<JupV2Token[]>(
       'https://lite-api.jup.ag/tokens/v2/toptrending/5m?limit=50',
+      3500
+    ),
+    fetchJsonWithTimeout<JupV2Token[]>(
+      'https://lite-api.jup.ag/tokens/v2/toporganicscore/1h?limit=50',
+      3500
+    ),
+    fetchJsonWithTimeout<JupV2Token[]>(
+      'https://lite-api.jup.ag/tokens/v2/toptrending/24h?limit=50',
       3500
     ),
   ]);
@@ -583,6 +594,8 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
   for (const [jupArr, label] of [
     [jupOrganic5m, 'Jupiter Organic 5m'],
     [jupTrending5m, 'Jupiter Trending 5m'],
+    [jupOrganic1h, 'Jupiter Organic 1h'],
+    [jupTrending24h, 'Jupiter Trending 24h'],
   ] as const) {
     if (!Array.isArray(jupArr)) {
       feedNotes.push(`${label}: unavailable`);
@@ -594,7 +607,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
       const mc = Number(item?.mcap) || Number(item?.fdv) || 0;
       const liq = Number(item?.liquidity) || 0;
       const hasGrad = Boolean(item?.graduatedPool) || liq >= 7_000;
-      if (!hasGrad || mc < 18_000 || mc > 10_000_000) continue;
+      if (!hasGrad || mc < 18_000 || mc > 150_000_000) continue;
       if (isValidSolanaMint(mint) && !VERIFIED_HARD_QUOTE_MINTS[mint]) {
         recordMint(mint, 4);
         added++;
@@ -703,14 +716,21 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     const inViralBaseD = mc > 450_000 && mc <= 900_000 && volH1 >= 220_000 && liq >= 38_000;
     const inVeteranSwing =
       mc >= 850_000 && mc <= 10_000_000 && ageMin >= 10_080 && liq >= 80_000 && volH1 >= 18_000;
-    if (!inMicroScalp && !inBasicRange && !inViralBaseD && !inVeteranSwing) continue;
+    const inMegaHype =
+      mc >= 850_000 &&
+      mc <= 150_000_000 &&
+      ageMin >= 120 &&
+      liq >= 120_000 &&
+      volH1 >= 200_000 &&
+      !BONDING_CURVE_DEX_IDS.has(dexLower);
+    if (!inMicroScalp && !inBasicRange && !inViralBaseD && !inVeteranSwing && !inMegaHype) continue;
 
     const s1 = evaluateAntiTopLayer(best, cfg);
-    // Prioritize J4 Fresh-Grad Ignition (5) -> J3 Micro-Scalp / Sleeper Revival (4) -> Passing (3) -> Pullback (2)
+    // Prioritize J4 Fresh-Grad Ignition (5) -> J5 Mega-Hype / J3 Micro-Scalp / Sleeper Revival (4) -> Passing (3) -> Pullback (2)
     const priority = s1.passed
       ? s1.metrics.isFreshGradIgnition
         ? 5
-        : s1.metrics.isMicroScalp || s1.metrics.isSleeperRevival
+        : s1.metrics.isMegaHypeConviction || s1.metrics.isMicroScalp || s1.metrics.isSleeperRevival
         ? 4
         : 3
       : s1.isPullbackWatch

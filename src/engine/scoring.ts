@@ -36,6 +36,7 @@ export function computeScoreAndVerdict(
   const em = execution.metrics;
 
   const isVet = Boolean(m.isVeteranSwing);
+  const isMegaHype = Boolean(m.isMegaHypeConviction) || antiTop.corridor?.id === 'F_MEGA_HYPE';
   const isFreshGrad = Boolean(m.isFreshGradIgnition);
   const isMicro =
     Boolean(m.isMicroScalp) || isFreshGrad || antiTop.corridor?.id === 'M_MICRO_SCALP';
@@ -44,7 +45,9 @@ export function computeScoreAndVerdict(
   const earlyMcBonus =
     antiTop.corridor?.id === 'M_MICRO_SCALP' || antiTop.corridor?.id === 'A_PRE_100K'
       ? 7
-      : antiTop.corridor?.id === 'B_POST_100K' || antiTop.corridor?.id === 'E_VETERAN_SWING'
+      : antiTop.corridor?.id === 'B_POST_100K' ||
+        antiTop.corridor?.id === 'E_VETERAN_SWING' ||
+        antiTop.corridor?.id === 'F_MEGA_HYPE'
       ? 5
       : antiTop.corridor?.id === 'C_MID_EXPANSION' || antiTop.corridor?.id === 'D_VIRAL_BASE'
       ? 4
@@ -53,10 +56,15 @@ export function computeScoreAndVerdict(
 
   // Pillar 2: Organic Orderflow Quality (0–25)
   const rawBsPts = clamp(((m.buySellRatioM5 - 1.0) / 1.8) * 11, 0, 11);
-  const whaleAbsorption = !isVet && m.pM5 >= 2.0 && m.buySellRatioM5 >= 0.72 && m.buySellRatioM5 < 1.05;
+  const whaleAbsorption =
+    !isVet && !isMegaHype && m.pM5 >= 2.0 && m.buySellRatioM5 >= 0.72 && m.buySellRatioM5 < 1.05;
   const bsPts = whaleAbsorption ? Math.max(rawBsPts, 7.5) : rawBsPts;
   const ticketPts = clamp((m.avgTicketM5Usd / 95) * 8, 0, 8);
-  const accelPts = isVet
+  const accelPts = isMegaHype
+    ? m.volH1 >= 500_000
+      ? 6
+      : 5
+    : isVet
     ? m.volH1 >= 35_000
       ? 6
       : 4
@@ -80,7 +88,15 @@ export function computeScoreAndVerdict(
         ? 2
         : 0;
     const density = sm.mcPerHolderUsd ?? 0;
-    const densityPts = isVet
+    const densityPts = isMegaHype
+      ? density > 0 && density <= 1_200
+        ? 5
+        : density > 0 && density <= 2_500
+        ? 4
+        : density > 0 && density <= 3_000
+        ? 3
+        : 0
+      : isVet
       ? density > 0 && density <= 500
         ? 5
         : density > 0 && density <= 650
@@ -93,7 +109,9 @@ export function computeScoreAndVerdict(
       : density > 0 && density <= 280
       ? 1
       : 0;
-    const holderPts = isMicro
+    const holderPts = isMegaHype
+      ? clamp((sm.totalHolders / 5_000) * 4, 0, 4)
+      : isMicro
       ? clamp((sm.totalHolders / 250) * 4, 0, 4)
       : clamp((sm.totalHolders / 800) * 4, 0, 4);
     p3 = Math.round(clamp(devPts + distPts + densityPts + holderPts, 0, 20));
@@ -104,7 +122,11 @@ export function computeScoreAndVerdict(
   if (execution.status === 'VERIFIED' && em.roundTripLoss01SolPct !== null && em.depthLoss1SolPct !== null) {
     const rtPts = clamp(((cfg.maxRoundTripLossPct - em.roundTripLoss01SolPct) / cfg.maxRoundTripLossPct) * 8, 0, 8);
     const depthPts = clamp(((cfg.maxDepthCliffLossPct - em.depthLoss1SolPct) / cfg.maxDepthCliffLossPct) * 7, 0, 7);
-    const liqRatioPts = isVet
+    const liqRatioPts = isMegaHype
+      ? m.liqUsd >= 350_000
+        ? 5
+        : 4
+      : isVet
       ? m.liqUsd >= 120_000
         ? 5
         : 3
@@ -116,7 +138,9 @@ export function computeScoreAndVerdict(
 
   // Pillar 5: Controlled Ignition, Community DNA & Organic No-Boost (0–10)
   let p5 = 0;
-  if (isVet && m.pM5 >= 0.8 && m.pM5 <= 12.0) {
+  if (isMegaHype && m.pM5 >= 0.5 && m.pM5 <= 18.0) {
+    p5 = 7;
+  } else if (isVet && m.pM5 >= 0.8 && m.pM5 <= 12.0) {
     p5 = 7;
   } else if (isFreshGrad && m.pM5 >= 1.5 && m.pM5 <= 135.0) {
     p5 = 7;
@@ -129,7 +153,7 @@ export function computeScoreAndVerdict(
   } else if (m.pM5 >= 0 && m.pM5 < 2.0) {
     p5 = 4;
   }
-  if (!m.isBoosted || isVet) p5 += 2;
+  if (!m.isBoosted || isVet || isMegaHype) p5 += 2;
   if (m.hasCommunityPresence) p5 += 1;
   p5 = Math.min(10, p5);
 
@@ -181,7 +205,11 @@ export function computeScoreAndVerdict(
     let tp1Pct = antiTop.corridor?.tp1GainPct ?? 40;
     let tp2Pct = antiTop.corridor?.tp2GainPct ?? 95;
     let tp2McOverride: number | null = null;
-    if (isVet) {
+    if (isMegaHype) {
+      stopPct = 20;
+      tp1Pct = 60;
+      tp2Pct = 150;
+    } else if (isVet) {
       stopPct = 10;
       tp1Pct = 18;
       tp2Pct = 35;
@@ -210,7 +238,7 @@ export function computeScoreAndVerdict(
       ? Math.round(
           Math.min(
             isFreshGrad ? 46_000 : isMicro ? 44_000 : antiTop.corridor.maxMc,
-            baseEntryMc * (isVet ? 1.04 : isMicro ? 1.06 : 1.05)
+            baseEntryMc * (isMegaHype || isMicro ? 1.06 : isVet ? 1.04 : 1.05)
           )
         )
       : Math.round(m.spotMc * 0.88);
@@ -284,7 +312,9 @@ export function computeScoreAndVerdict(
 
   return {
     verdict: 'ENTRY_READY',
-    verdictHeadline: isVet
+    verdictHeadline: isMegaHype
+      ? `[JALUR 5 · MEGA-HYPE CONVICTION · JUPITER MOBILE] Hold + 20% Moonbag · TP1 +${tradePlan?.tp1Pct ?? 60}% / TP2 +${tradePlan?.tp2Pct ?? 150}% · SL -${tradePlan?.hardStopPct ?? 20}%`
+      : isVet
       ? `[JALUR 2 · VETERAN SWING] Keluar-masuk cepat · TP1 +${tradePlan?.tp1Pct ?? 18}% / TP2 +${tradePlan?.tp2Pct ?? 35}% · SL -${tradePlan?.hardStopPct ?? 10}%`
       : isFreshGrad
       ? `[JALUR 4 · FRESH-GRAD IGNITION $20K–$42K → TP $70K] Pasca-migrasi ${Math.round(m.ageMinutes)}m · TP1 +${tradePlan?.tp1Pct ?? 45}% / TP2 $${Math.round(tradePlan?.tp2Mc ?? 70_000).toLocaleString()} · SL -${tradePlan?.hardStopPct ?? 18}%`

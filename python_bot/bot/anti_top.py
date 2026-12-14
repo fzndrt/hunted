@@ -10,12 +10,16 @@ from .models import AntiTopResult, GateCheck, PairSnapshot
 
 
 VETERAN_MIN_AGE_MINUTES = 7.0 * 24.0 * 60.0  # 7 hari penuh (10.080 menit)
+MEGA_HYPE_MIN_AGE_MINUTES = 120.0  # Minimal 2 jam bertahan pasca-migrasi DEX (anti rugpull 5 menit)
 
 
 def find_corridor(
     projected_mc: float, include_midcap: bool, age_minutes: float = 0.0
 ) -> Optional[EntryCorridor]:
     for corridor in ENTRY_CORRIDORS:
+        if corridor.corridor_id == "CORRIDOR_F_MEGA_HYPE":
+            # Jalur 5 HANYA diaktifkan secara eksplisit saat seluruh syarat ketat Mega-Hype Cult DNA terpenuhi!
+            continue
         if corridor.corridor_id in {"CORRIDOR_C_EXPANSION", "CORRIDOR_D_VIRAL_BASE"} and not include_midcap:
             continue
         if corridor.corridor_id == "CORRIDOR_E_VETERAN_SWING":
@@ -207,6 +211,51 @@ def evaluate_anti_top(
         and liq_mc_ratio_pct >= 22.0
     )
 
+    # Jalur 5 — Mega-Hype Conviction v6.2 ($850K–$150M · Jupiter Mobile Ready · Hold + 20% Moonbag):
+    # Menangkap 3 celah mega-runner kultus (seperti WIF/BONK/FARTCOIN/PNUT/$BEAT/$TWO pasca-$850K) TANPA overlap dgn Jalur 1–4:
+    #   (A) Breakout Mega-Runner $850K–$50M usia 2 jam s/d < 7 hari (sebelumnya selalu ditolak Late-Stage Top!)
+    #   (B) Cult Mega-Hype Expansion $10M–$150M usia >= 2 jam (termasuk >= 7 hari, sebelumnya ditolak > $10M!)
+    #   (C) Veteran Mega-Ignition $850K–$10M usia >= 7 hari yang menembus batas swing tenang (6h > +35% atau 24h > +65%)
+    in_mega_hype_band = (
+        (850_000.0 <= projected_entry_mc <= 50_000_000.0 and MEGA_HYPE_MIN_AGE_MINUTES <= age_minutes < VETERAN_MIN_AGE_MINUTES)
+        or (10_000_000.0 < projected_entry_mc <= 150_000_000.0 and age_minutes >= MEGA_HYPE_MIN_AGE_MINUTES)
+        or (
+            850_000.0 <= projected_entry_mc <= 10_000_000.0
+            and is_veteran_age
+            and (p_h6 > 35.0 or p_h24 > 65.0)
+        )
+    )
+    is_mega_hype_conviction = (
+        in_mega_hype_band
+        and (not is_bonding_curve_dex)
+        and (not is_any_micro)
+        and liq_usd >= 120_000.0
+        and (liq_mc_ratio_pct >= 3.5 or liq_usd >= 500_000.0)
+        and (pair.pool_count >= 2 or liq_usd >= 300_000.0)
+        and (pair.has_socials or pair.has_website)
+        and pair.vol_m5 >= 20_000.0
+        and pair.vol_h1 >= 200_000.0
+        and pair.vol_h24 >= 1_000_000.0
+        and tx_5m >= 40
+        and tx_24h >= 1_500
+        and avg_ticket_5m >= 60.0
+        and (tx_1h == 0 or avg_ticket_1h >= 50.0)
+        and buy_ratio_5m >= 52.0
+        and buy_ratio_1h >= 52.0
+        and (age_minutes < 360.0 or buy_ratio_6h >= 50.0)
+        and 0.5 <= p_m5 <= 18.0
+        and -5.0 <= p_h1 <= 65.0
+        and p_h6 <= 180.0
+        and p_h24 <= 600.0
+    )
+    is_corridor_f = False
+    if is_mega_hype_conviction:
+        corridor = next((c for c in ENTRY_CORRIDORS if c.corridor_id == "CORRIDOR_F_MEGA_HYPE"), ENTRY_CORRIDORS[-1])
+        is_corridor_f = True
+        is_corridor_m = False
+        is_corridor_d = False
+        is_corridor_e = False
+
     # Corridor D ($390K–$850K) HANYA diizinkan jika memenuhi syarat ketat Viral Base Breakout
     corridor_d_qualified = (
         is_corridor_d
@@ -217,26 +266,34 @@ def evaluate_anti_top(
     )
     # Jalur 2 — Corridor E Veteran Swing ($850K–$10M): HANYA untuk koin berusia >= 7 hari dengan LP tebal >= $80K (>= 4.5% MC)
     is_veteran_swing = (
-        is_corridor_e
+        (not is_mega_hype_conviction)
+        and is_corridor_e
         and is_veteran_age
         and liq_usd >= 80_000.0
         and liq_mc_ratio_pct >= 4.5
     )
     signal_track = (
-        "VETERAN_SWING"
-        if is_veteran_swing
+        "MEGA_HYPE_CONVICTION"
+        if is_mega_hype_conviction
         else (
-            "FRESH_GRAD_IGNITION"
-            if is_fresh_grad_ignition
-            else ("MICRO_SCALP" if is_corridor_m else "EARLY_MICROCAP")
+            "VETERAN_SWING"
+            if is_veteran_swing
+            else (
+                "FRESH_GRAD_IGNITION"
+                if is_fresh_grad_ignition
+                else ("MICRO_SCALP" if is_corridor_m else "EARLY_MICROCAP")
+            )
         )
     )
     corridor_ok = (corridor is not None) and (
         (not is_corridor_m or is_any_micro)
         and (not is_corridor_d or corridor_d_qualified)
         and (not is_corridor_e or is_veteran_swing)
+        and (not is_corridor_f or is_mega_hype_conviction)
     )
-    if is_corridor_m and not is_any_micro:
+    if is_mega_hype_conviction:
+        corridor_label = "Jalur 5 · Mega-Hype Conviction ($850K–$150M · Jupiter Mobile)"
+    elif is_corridor_m and not is_any_micro:
         if is_bonding_curve_dex:
             corridor_label = "Bonding Curve Belum Lulus DEX (Ditolak — Tunggu Lulus PumpSwap/Meteora)"
         elif is_young_micro_waiting:
@@ -255,7 +312,14 @@ def evaluate_anti_top(
         )
 
     if corridor and corridor_ok:
-        if is_veteran_swing:
+        if is_mega_hype_conviction:
+            mega_ceiling = min(corridor.ceiling_mc, projected_entry_mc * 1.80)
+            net_headroom_pct = (
+                (mega_ceiling - projected_entry_mc) / projected_entry_mc * 100.0
+                if projected_entry_mc > 0
+                else 0.0
+            )
+        elif is_veteran_swing:
             # Target swing veteran adalah +18%..+35% dengan ruang napas ke target swing (+40% atau ceiling $13.5M)
             swing_ceiling = min(corridor.ceiling_mc, projected_entry_mc * 1.40)
             net_headroom_pct = (
@@ -291,30 +355,34 @@ def evaluate_anti_top(
         GateCheck(
             id="entry_corridor",
             layer="ANTI_TOP",
-            label="Koridor Entry (J4 Fresh-Grad | J3 Micro $20K–$42K | J1 $42K–$850K | J2 $850K–$10M)",
+            label="Koridor Entry (J5 Mega-Hype | J4 Fresh-Grad | J3 Micro | J1 $42K–$850K | J2 Veteran)",
             passed=corridor_ok,
             severity=corridor_severity,
             actual=f"Proj ${projected_entry_mc:,.0f} ({corridor_label})",
-            threshold="J3:$20K–$42K LP>=$8.5K(>=22%) | J1:$42K–$850K | J2:$850K–$10M >=7hri",
+            threshold="J5:$850K–$150M Cult | J3/J4:$20K–$42K | J1:$42K–$850K | J2:$850K–$10M >=7hri",
             detail=(
-                f"[JALUR 3 · MICRO-SCALP] Masuk {corridor_label} (LP ${liq_usd:,.0f} = {liq_mc_ratio_pct:.0f}% MC, target TP $70K)."
-                if is_micro_scalp and corridor_ok
+                f"[JALUR 5 · MEGA-HYPE CONVICTION] Masuk {corridor_label} (Vol24h ${pair.vol_h24:,.0f}, LP ${liq_usd:,.0f}, {pair.pool_count} pool — siap Jupiter Mobile)."
+                if is_mega_hype_conviction and corridor_ok
                 else (
-                    f"[JALUR 2 · VETERAN SWING] Masuk {corridor_label} (usia {age_minutes / 1440.0:.1f} hari, LP ${liq_usd:,.0f})."
-                    if is_veteran_swing and corridor_ok
+                    f"[JALUR 3 · MICRO-SCALP] Masuk {corridor_label} (LP ${liq_usd:,.0f} = {liq_mc_ratio_pct:.0f}% MC, target TP $70K)."
+                    if is_micro_scalp and corridor_ok
                     else (
-                        f"Masuk {corridor_label} setelah kompensasi delay {cfg.reaction_delay_sec}s (+{projected_drift_pct:.1f}%)."
-                        if corridor_ok
+                        f"[JALUR 2 · VETERAN SWING] Masuk {corridor_label} (usia {age_minutes / 1440.0:.1f} hari, LP ${liq_usd:,.0f})."
+                        if is_veteran_swing and corridor_ok
                         else (
-                            f"DITOLAK: {corridor_label} (LP aktual ${liq_usd:,.0f}, {liq_mc_ratio_pct:.1f}% MC)."
-                            if is_corridor_m and not is_micro_scalp
+                            f"Masuk {corridor_label} setelah kompensasi delay {cfg.reaction_delay_sec}s (+{projected_drift_pct:.1f}%)."
+                            if corridor_ok
                             else (
-                                f"DITOLAK: MC ${projected_entry_mc:,.0f} di atas $390K namun belum memenuhi syarat Viral Base (wajib Vol1h >= $250K, Vol5m >= $15K, Liq >= $40K, 5m <= +18%)."
-                                if is_corridor_d and not corridor_d_qualified
+                                f"DITOLAK: {corridor_label} (LP aktual ${liq_usd:,.0f}, {liq_mc_ratio_pct:.1f}% MC)."
+                                if is_corridor_m and not is_micro_scalp
                                 else (
-                                    f"DITOLAK: Veteran Swing > $850K wajib LP >= $80K & >= 4.5% MC (aktual ${liq_usd:,.0f}, {liq_mc_ratio_pct:.1f}% MC)."
-                                    if is_corridor_e and not is_veteran_swing
-                                    else f"Berada di {corridor_label} — di luar koridor aman."
+                                    f"DITOLAK: MC ${projected_entry_mc:,.0f} di atas $390K namun belum memenuhi syarat Viral Base (wajib Vol1h >= $250K, Vol5m >= $15K, Liq >= $40K, 5m <= +18%)."
+                                    if is_corridor_d and not corridor_d_qualified
+                                    else (
+                                        f"DITOLAK: Veteran Swing > $850K wajib LP >= $80K & >= 4.5% MC (aktual ${liq_usd:,.0f}, {liq_mc_ratio_pct:.1f}% MC)."
+                                        if is_corridor_e and not is_veteran_swing
+                                        else f"Berada di {corridor_label} — di luar koridor aman."
+                                    )
                                 )
                             )
                         )
@@ -389,39 +457,49 @@ def evaluate_anti_top(
         and (not pair.is_boosted)
     )
     effective_max_h1 = (
-        28.0
-        if is_veteran_swing
+        65.0
+        if is_mega_hype_conviction
         else (
-            185.0
-            if is_fresh_grad_ignition
+            28.0
+            if is_veteran_swing
             else (
-                140.0
-                if is_micro_scalp
+                185.0
+                if is_fresh_grad_ignition
                 else (
-                    cfg.max_h1_change_pct
-                    if is_proven_runner
-                    else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                    140.0
+                    if is_micro_scalp
+                    else (
+                        cfg.max_h1_change_pct
+                        if is_proven_runner
+                        else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                    )
                 )
             )
         )
     )
     effective_max_m5 = (
-        12.0
-        if is_veteran_swing
+        18.0
+        if is_mega_hype_conviction
         else (
-            135.0
-            if is_fresh_grad_ignition
-            else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+            12.0
+            if is_veteran_swing
+            else (
+                135.0
+                if is_fresh_grad_ignition
+                else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+            )
         )
     )
 
-    # v6.1 Anti-Falling-Knife:
+    # v6.2 Anti-Falling-Knife:
+    # - Jalur 5 Mega-Hype Conviction ($850K–$150M): WAJIB hijau terkendali 5m [+0.5%..+18%], 1h [-5%..+65%]
     # - Jalur 4 Fresh-Grad Ignition ($20K–$42K, 1–9m): WAJIB dorongan hijau aktif 5m [+1.5%..+135%], 1h [-15%..+185%]
     # - Jalur 3 Micro-Scalp ($20K–$42K, >=10m): WAJIB pantulan hijau aktif 5m [+1.5%..+20%], 1h [-10%..+140%]
     # - Jalur 2 Veteran Swing: WAJIB aktif hijau terkendali (5m [+0.8%..+12%], 1h [+2.0%..+28%])
     # - Koin biasa: WAJIB 5m >= 0.0% & 1h >= -2.0% (dilarang beli candle merah yang mulai turun!)
     viral_mild_pullback_allowed = (
-        (not is_veteran_swing)
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
         and (not is_any_micro)
         and is_viral_velocity
         and pair.vol_m5 >= 25_000.0
@@ -429,7 +507,10 @@ def evaluate_anti_top(
         and buy_ratio_5m >= 52.0
         and buy_ratio_1h >= 53.0
     )
-    if is_veteran_swing:
+    if is_mega_hype_conviction:
+        m5_floor = 0.5
+        h1_floor = -5.0
+    elif is_veteran_swing:
         m5_floor = 0.8
         h1_floor = 2.0
     elif is_fresh_grad_ignition:
@@ -504,20 +585,26 @@ def evaluate_anti_top(
         )
     )
 
-    # 4. Likuiditas Minimum & Rasio LP/MC (J4 >= $7.2K | J3 >= $8.5K & >= 22% MC | J2 Veteran >= $80K & >= 4.5% MC)
+    # 4. Likuiditas Minimum & Rasio LP/MC (J5 >= $120K & >= 3.5% atau >= $500K | J4 >= $7.2K | J3 >= $8.5K | J2 >= $80K)
     min_liq_req = (
-        80_000.0
-        if is_veteran_swing
+        120_000.0
+        if is_mega_hype_conviction
         else (
-            7_200.0
-            if is_fresh_grad_ignition
-            else (8_500.0 if is_micro_scalp else (40_000.0 if is_corridor_d else cfg.min_liquidity_usd))
+            80_000.0
+            if is_veteran_swing
+            else (
+                7_200.0
+                if is_fresh_grad_ignition
+                else (8_500.0 if is_micro_scalp else (40_000.0 if is_corridor_d else cfg.min_liquidity_usd))
+            )
         )
     )
     min_liq_ratio_req = (
-        4.5 if is_veteran_swing else (22.0 if is_any_micro else (7.0 if is_corridor_d else 8.0))
+        (2.0 if liq_usd >= 500_000.0 else 3.5)
+        if is_mega_hype_conviction
+        else (4.5 if is_veteran_swing else (22.0 if is_any_micro else (7.0 if is_corridor_d else 8.0)))
     )
-    liq_ok = liq_usd >= min_liq_req and liq_mc_ratio_pct >= min_liq_ratio_req
+    liq_ok = liq_usd >= min_liq_req and (liq_mc_ratio_pct >= min_liq_ratio_req or (is_mega_hype_conviction and liq_usd >= 500_000.0))
     checks.append(
         GateCheck(
             id="liquidity_floor",
@@ -544,10 +631,11 @@ def evaluate_anti_top(
         or (pair.vol_h1 >= 12_000.0 and vol_h1_share_24h_pct >= 25.0)
     )
 
-    # 6. LIVE DEMAND VELOCITY (v6.0 Quad-Track: J4 Fresh-Grad + J3 Micro-Scalp + J1 Early Micro-Cap + J2 Veteran Swing)
-    is_aged_wakeup = (not is_veteran_swing) and (not is_any_micro) and age_minutes >= 720.0 and has_volume_wakeup
+    # 6. LIVE DEMAND VELOCITY (v6.2 Penta-Track: J5 Mega-Hype + J4 Fresh-Grad + J3 Micro-Scalp + J1 Micro-Cap + J2 Veteran)
+    is_aged_wakeup = (not is_mega_hype_conviction) and (not is_veteran_swing) and (not is_any_micro) and age_minutes >= 720.0 and has_volume_wakeup
     is_steady_organic_climber = (
-        (not is_veteran_swing)
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
         and (not is_any_micro)
         and (not is_aged_wakeup)
         and age_minutes >= 45.0
@@ -560,7 +648,11 @@ def evaluate_anti_top(
         and avg_ticket_5m >= 28.0
         and tx_1h >= 300
     )
-    if is_veteran_swing:
+    if is_mega_hype_conviction:
+        req_vol_m5 = 20_000.0
+        req_vol_h1 = 200_000.0
+        req_turnover_h1 = 0.008
+    elif is_veteran_swing:
         req_vol_m5 = 2_500.0
         req_vol_h1 = 18_000.0
         req_turnover_h1 = 0.004
@@ -591,16 +683,15 @@ def evaluate_anti_top(
         req_vol_h1 = cfg.min_vol_h1_usd
         req_turnover_h1 = cfg.min_turnover_h1_ratio
 
-    min_tx_5m_req = 60 if is_fresh_grad_ignition else (10 if is_micro_scalp else 8)
+    min_tx_5m_req = 40 if is_mega_hype_conviction else (60 if is_fresh_grad_ignition else (10 if is_micro_scalp else 8))
     vol_m5_ok = pair.vol_m5 >= req_vol_m5 and tx_5m >= min_tx_5m_req
     vol_h1_ok = (age_minutes < 10.0) or (
         pair.vol_h1 >= req_vol_h1 and turnover_h1_ratio >= req_turnover_h1
     )
     # Anti-Momentum-Death & Nafas ke $60K+:
-    # - J3 Micro-Scalp ($20K–$42K, >=10m): WAJIB akselerasi volume 5m >= 1.15x rata-rata 1h (atau Vol5m >= $8K) agar bukan dead-cat bounce!
-    # - J2 Veteran Swing: >= 0.45x (atau Vol5m >= $5K)
-    effective_accel_min = 0.45 if is_veteran_swing else (1.15 if is_micro_scalp else cfg.min_vol_m5_accel_ratio)
+    effective_accel_min = 0.45 if (is_veteran_swing or is_mega_hype_conviction) else (1.15 if is_micro_scalp else cfg.min_vol_m5_accel_ratio)
     veteran_pullback_vol_ok = is_veteran_swing and pair.vol_m5 >= 5_000.0
+    mega_hype_vol_ok = is_mega_hype_conviction and pair.vol_m5 >= 20_000.0
     micro_scalp_vol_ok = is_micro_scalp and pair.vol_m5 >= 8_000.0
     vol_dying = (
         (age_minutes >= (15.0 if is_micro_scalp else 25.0))
@@ -608,18 +699,27 @@ def evaluate_anti_top(
         and (vol_m5_accel_ratio < effective_accel_min)
         and (not is_pullback_contraction_ok)
         and (not veteran_pullback_vol_ok)
+        and (not mega_hype_vol_ok)
         and (not micro_scalp_vol_ok)
     )
-    # v6.0 Anti-PvP-Bundler Ticket Floor ($35 Veteran | $28 J4 Fresh-Grad & Intraday | $25 J3 Micro-Scalp | $22 Daily)
+    # v6.2 Anti-PvP-Bundler Ticket Floor ($60 J5 Mega-Hype | $35 Veteran | $28 J4 & Intraday | $25 J3 | $22 Daily)
     min_ticket_5m_req = (
-        35.0
-        if is_veteran_swing
-        else (28.0 if is_fresh_grad_ignition else (25.0 if is_micro_scalp else (22.0 if is_daily_coin else 28.0)))
+        60.0
+        if is_mega_hype_conviction
+        else (
+            35.0
+            if is_veteran_swing
+            else (28.0 if is_fresh_grad_ignition else (25.0 if is_micro_scalp else (22.0 if is_daily_coin else 28.0)))
+        )
     )
     min_ticket_1h_req = (
-        28.0
-        if is_veteran_swing
-        else (24.0 if is_fresh_grad_ignition else (22.0 if is_micro_scalp else (20.0 if is_daily_coin else 24.0)))
+        50.0
+        if is_mega_hype_conviction
+        else (
+            28.0
+            if is_veteran_swing
+            else (24.0 if is_fresh_grad_ignition else (22.0 if is_micro_scalp else (20.0 if is_daily_coin else 24.0)))
+        )
     )
     wash_bot_5m = tx_5m >= 12 and avg_ticket_5m < min_ticket_5m_req
     sideways_churn = (not is_daily_coin) and turnover_h1_ratio >= 1.8 and p_h1 < 8.0
@@ -637,6 +737,7 @@ def evaluate_anti_top(
     # ($35K+/5m & >=$60/tx) sangat rentan dump -80% dalam 20 menit setelah sniper awal keluar.
     single_pool_high_mc_fragile = (
         (not is_daily_coin)
+        and (not (is_mega_hype_conviction and liq_usd >= 300_000.0))
         and spot_mc >= 165_000.0
         and pair.pool_count <= 1
         and not (pair.vol_m5 >= 35_000.0 and avg_ticket_5m >= 60.0)
@@ -791,8 +892,16 @@ def evaluate_anti_top(
         and buy_ratio_1h >= 53.0
         and buy_ratio_6h >= 50.0
     )
+    mega_hype_community_boost_ok = (
+        is_mega_hype_conviction
+        and organic_feeds_cnt >= 2
+        and liq_usd >= 120_000.0
+        and pair.vol_h24 >= 1_000_000.0
+        and buy_ratio_1h >= 52.0
+    )
     boost_override_ok = (not is_any_micro) and (
         veteran_community_boost_ok
+        or mega_hype_community_boost_ok
         or (
             organic_feeds_cnt >= 2
             and pair.pool_count >= 2
@@ -827,14 +936,15 @@ def evaluate_anti_top(
         )
     )
 
-    # 8. Pre-ATH & Anti-Late-Parabolic Extension Guard (v5.6: Track 1 Anti +1000% dari Lahir | Track 2 Anti Kejar Pucuk Swing >+65% 24h!)
-    is_extreme_parabolic_late = (not is_daily_coin) and (
+    # 8. Pre-ATH & Anti-Late-Parabolic Extension Guard (v6.2: J5 Mega-Hype 6h<=180%/24h<=600% | J2 Veteran <=65% | J1 Anti +1000%)
+    is_extreme_parabolic_late = (not is_daily_coin) and (not is_mega_hype_conviction) and (
         p_h24 >= 2_000.0
         or p_h6 >= 1_200.0
         or (p_h1 >= 900.0 and not is_corridor_a_revival)
     )
     is_intraday_late_non_base = (
         (not is_daily_coin)
+        and (not is_mega_hype_conviction)
         and (not corridor_d_qualified)
         and (not is_mega_viral_flow)
         and (not is_corridor_a_revival)
@@ -845,9 +955,11 @@ def evaluate_anti_top(
         )
     )
     is_veteran_swing_overextended = is_veteran_swing and (p_h6 > 35.0 or p_h24 > 65.0)
+    is_mega_hype_overextended = is_mega_hype_conviction and (p_h6 > 180.0 or p_h24 > 600.0)
     is_near_local_ath = (
         is_veteran_swing_overextended
-        or ((not is_veteran_swing) and age_minutes >= 360.0 and (p_h6 > 160.0 or p_h24 > 260.0))
+        or is_mega_hype_overextended
+        or ((not is_veteran_swing) and (not is_mega_hype_conviction) and age_minutes >= 360.0 and (p_h6 > 160.0 or p_h24 > 260.0))
     )
     late_ath_hard_veto = is_extreme_parabolic_late or is_intraday_late_non_base
     pre_ath_ok = (not is_near_local_ath) and (not late_ath_hard_veto)
@@ -891,7 +1003,8 @@ def evaluate_anti_top(
         buy_ratio_5m >= 52.0 and buy_ratio_1h >= 52.0 and buy_ratio_6h >= 50.0 and pair.buys_m5 >= 5
     )
     is_sleeper_revival = (
-        (not is_veteran_swing)
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
         and age_minutes >= 720.0
         and corridor_ok
         and headroom_ok
@@ -946,5 +1059,6 @@ def evaluate_anti_top(
         is_fresh_grad_ignition=is_fresh_grad_ignition,
         is_micro_scalp=is_micro_scalp,
         is_veteran_swing=is_veteran_swing,
+        is_mega_hype_conviction=is_mega_hype_conviction,
         signal_track=signal_track,
     )
