@@ -96,10 +96,16 @@ def format_early_microcap_alert(audit: AuditResult) -> str:
         rm_parts.append(f"Net Inflow 5m <b>${sec.net_dollar_inflow_5m_usd:+,.0f}</b> (BuyVol <b>{sec.buy_vol_share_5m_pct:.0f}%</b>)")
     if sec.organic_score is not None:
         rm_parts.append(f"OrgScore <b>{sec.organic_score:.0f}</b>")
+    if sec.holder_change_5m_pct is not None:
+        rm_parts.append(f"HΔ5m <code>{sec.holder_change_5m_pct:+.1f}%</code>")
     if sec.holder_change_1h_pct is not None:
-        rm_parts.append(f"HolderΔ1h <code>{sec.holder_change_1h_pct:+.1f}%</code>")
+        rm_parts.append(f"HΔ1h <code>{sec.holder_change_1h_pct:+.1f}%</code>")
+    if sec.sell_to_buy_ticket_ratio_5m is not None:
+        rm_parts.append(f"Sell/BuyClip <code>{sec.sell_to_buy_ticket_ratio_5m:.2f}x</code>")
+    if sec.syndicate_shield_verified:
+        rm_parts.append("🛡️ <b>Anti-Sindikat OK</b>")
     if rm_parts:
-        lines.append(f"• Real Money (Jup v2): {' · '.join(rm_parts)}")
+        lines.append(f"• Real Money &amp; Retensi (v8.0): {' · '.join(rm_parts)}")
     if plan:
         lines.extend(
             [

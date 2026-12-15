@@ -3034,7 +3034,12 @@ def test_v60_jiew_fresh_grad_ignition_and_quad_track_zero_overlap():
         require_micro_scalp=at_jiew.is_micro_scalp,
         require_fresh_grad=at_jiew.is_fresh_grad_ignition,
     )
-    st_jiew = evaluate_candle_structure(jiew_m3, at_jiew, [], [], cfg)
+    jiew_candles_1m = [
+        [1000, 0.0000310, 0.0000335, 0.0000285, 0.0000300, 9_500.0],
+        [1060, 0.0000300, 0.0000330, 0.0000295, 0.0000325, 8_500.0],
+        [1120, 0.0000325, 0.0000348, 0.0000320, 0.0000342, 9_500.0],
+    ]
+    st_jiew = evaluate_candle_structure(jiew_m3, at_jiew, [], [], cfg, candles_1m=jiew_candles_1m)
     audit_jiew = score_and_finalize(jiew_m3, sec_jiew, at_jiew, exec_ok, cfg, structure=st_jiew)
 
     assert at_jiew.passed, f"Jiew L2A failed: {[c.detail for c in at_jiew.checks if not c.passed]}"
@@ -3060,9 +3065,9 @@ def test_v60_jiew_fresh_grad_ignition_and_quad_track_zero_overlap():
         symbol="IGN22K",
         market_cap=22_000.0,
         liquidity_usd=9_500.0,  # 43.2% MC >= 22%
-        vol_m5=16_000.0,  # Turn5m 0.73x >= 0.45x
-        vol_h1=16_000.0,
-        vol_h24=16_000.0,
+        vol_m5=19_000.0,  # v8.0 >= $18K, Turn5m 0.86x >= 0.45x
+        vol_h1=19_000.0,
+        vol_h24=19_000.0,
         buys_m5=120,
         sells_m5=80,  # 200 tx >= 60, Buy 60%, ticket $80 >= $28
         buys_h1=120,
@@ -3214,7 +3219,7 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
         }
     ]
 
-    # --- 1A. $BEAT di menit ke-1.5 ($29.3K, LP $8.2K = 28% MC, Vol5m $54.6K, 5m +24.7%) ---
+    # --- 1A. v8.0 Anti-Dump: $BEAT di menit ke-1.5 (<3m) & LP $8.2K (<$8.5K) KINI DITAHAN! Lolos di menit ke-3.5 ($8.8K LP) + 3 bar 1m ---
     beat_m1 = _make_pair(
         mint="3yEaiiDXzAsvSkEpoksMH6UPMhoMym1bwDTfqyd4pump",
         pair_address="12y22NrWKkEM7evms59xr8VFcBoLu1aqspmtv77DQXv2",
@@ -3222,7 +3227,7 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
         symbol="BEAT",
         name="Heartbeat",
         market_cap=29_300.0,
-        liquidity_usd=8_204.0,  # 28% MC >= 22% & >= $7.2K
+        liquidity_usd=8_204.0,  # < $8.5K & age 1.5m < 3.0m -> ditahan v8.0 anti-sniper flush!
         vol_m5=54_600.0,
         vol_h1=54_600.0,
         vol_h24=54_600.0,
@@ -3238,37 +3243,43 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
         price_change_h24=24.7,
         has_socials=True,
         social_count=1,
-        pair_created_at_ms=now_ms - 90_000,  # 1.5 menit pasca-migrasi!
+        pair_created_at_ms=now_ms - 90_000,  # 1.5 menit -> terlalu dini (< 3m v8.0)
         feed_sources=("jup_organic_5m", "gecko_trending_5m"),
     )
-    at_b1 = evaluate_anti_top(beat_m1, cfg, now_ms=now_ms)
-    sec_b1 = evaluate_security(beat_m1, clean_rc, now_ms=now_ms, require_fresh_grad=at_b1.is_fresh_grad_ignition)
-    st_b1 = evaluate_candle_structure(beat_m1, at_b1, [], [], cfg)
-    audit_b1 = score_and_finalize(beat_m1, sec_b1, at_b1, exec_ok, cfg, structure=st_b1)
+    assert not evaluate_anti_top(beat_m1, cfg, now_ms=now_ms).is_fresh_grad_ignition
+
+    beat_m3 = replace(
+        beat_m1,
+        liquidity_usd=9_100.0,
+        pair_created_at_ms=now_ms - 210_000,  # 3.5 menit pasca-migrasi (lolos flush sniper!)
+    )
+    beat_1m_clean = [
+        [1000, 0.0000270, 0.0000295, 0.0000255, 0.0000270, 16_000.0],
+        [1060, 0.0000270, 0.0000290, 0.0000265, 0.0000285, 18_000.0],
+        [1120, 0.0000285, 0.0000302, 0.0000282, 0.0000298, 20_600.0],
+    ]
+    at_b1 = evaluate_anti_top(beat_m3, cfg, now_ms=now_ms)
+    sec_b1 = evaluate_security(beat_m3, clean_rc, now_ms=now_ms, require_fresh_grad=at_b1.is_fresh_grad_ignition)
+    st_b1 = evaluate_candle_structure(beat_m3, at_b1, [], [], cfg, candles_1m=beat_1m_clean)
+    audit_b1 = score_and_finalize(beat_m3, sec_b1, at_b1, exec_ok, cfg, structure=st_b1)
     assert at_b1.passed and at_b1.is_fresh_grad_ignition and at_b1.signal_track == "FRESH_GRAD_IGNITION"
     assert sec_b1.passed and st_b1.passed
     assert audit_b1.verdict == "ENTRY_READY"
     assert audit_b1.trade_plan is not None and 70_000.0 <= audit_b1.trade_plan.tp2_mc <= 72_000.0
     assert format_entry_alert(audit_b1).startswith("🟠")
 
-    # --- 1B. $BEAT di menit ke-2.0 ($38.0K, 5m +61.7%) ---
-    beat_m2 = replace(
-        beat_m1,
-        market_cap=38_000.0,
-        liquidity_usd=10_640.0,
-        vol_m5=70_000.0,
-        vol_h1=70_000.0,
-        price_change_m5=61.7,
-        price_change_h1=61.7,
-        pair_created_at_ms=now_ms - 120_000,
-    )
+    # --- 1B. v8.0 Anti-Chase: $BEAT dengan 5m +61.7% (> +45%) KINI DITOLAK; lolos jika 5m +32% terkendali ---
+    beat_m2_spike = replace(beat_m3, market_cap=38_000.0, liquidity_usd=10_640.0, vol_m5=70_000.0, vol_h1=70_000.0, price_change_m5=61.7, price_change_h1=61.7)
+    assert not evaluate_anti_top(beat_m2_spike, cfg, now_ms=now_ms).is_fresh_grad_ignition
+
+    beat_m2 = replace(beat_m2_spike, price_change_m5=32.0, price_change_h1=38.0)
     at_b2 = evaluate_anti_top(beat_m2, cfg, now_ms=now_ms)
     sec_b2 = evaluate_security(beat_m2, clean_rc, now_ms=now_ms, require_fresh_grad=at_b2.is_fresh_grad_ignition)
-    audit_b2 = score_and_finalize(beat_m2, sec_b2, at_b2, exec_ok, cfg)
+    audit_b2 = score_and_finalize(beat_m2, sec_b2, at_b2, exec_ok, cfg, structure=st_b1)
     assert at_b2.passed and at_b2.is_fresh_grad_ignition and audit_b2.verdict == "ENTRY_READY"
 
-    # --- 2. $TWO di menit ke-5 ($40.4K, 5m +133% bounce pasca-dip migrasi) & menit ke-6 ($39.7K, 5m +97.5%) ---
-    two_m5 = _make_pair(
+    # --- 2. $TWO di menit ke-5: v8.0 menolak kejar spike +133% 5m, namun menangkap saat reclaim terkendali (+38% 5m)! ---
+    two_m5_spike = _make_pair(
         mint="7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump",
         pair_address="HdngvFTYVLFETcmv5ND3G3upH4yNR5r6NLyFUJtYD5mo",
         dex_id="pumpswap",
@@ -3285,7 +3296,7 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
         sells_h1=380,
         buys_h24=520,
         sells_h24=380,
-        price_change_m5=133.0,  # bounce dari dip $17.3K -> $40.4K!
+        price_change_m5=133.0,  # spike ekstrem -> v8.0 menolak kejar vertikal!
         price_change_h1=53.0,
         price_change_h6=53.0,
         price_change_h24=53.0,
@@ -3294,6 +3305,9 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
         pair_created_at_ms=now_ms - 5 * 60_000,
         feed_sources=("jup_organic_5m", "gecko_trending_5m"),
     )
+    assert not evaluate_anti_top(two_m5_spike, cfg, now_ms=now_ms).is_fresh_grad_ignition
+
+    two_m5 = replace(two_m5_spike, price_change_m5=38.0)
     two_rc = {
         **clean_rc,
         "totalHolders": 320,
@@ -3314,7 +3328,7 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
     }
     at_t5 = evaluate_anti_top(two_m5, cfg, now_ms=now_ms)
     sec_t5 = evaluate_security(two_m5, two_rc, now_ms=now_ms, require_fresh_grad=at_t5.is_fresh_grad_ignition)
-    audit_t5 = score_and_finalize(two_m5, sec_t5, at_t5, exec_ok, cfg)
+    audit_t5 = score_and_finalize(two_m5, sec_t5, at_t5, exec_ok, cfg, structure=st_b1)
     assert at_t5.passed, f"TWO m+5 L2A failed: {[c.detail for c in at_t5.checks if not c.passed]}"
     assert at_t5.is_fresh_grad_ignition is True
     assert at_t5.corridor_id == "CORRIDOR_M_MICRO_SCALP"
@@ -3325,17 +3339,17 @@ def test_v61_beat_and_two_fresh_grad_precision_calibration():
         two_m5,
         market_cap=39_700.0,
         vol_m5=52_900.0,
-        price_change_m5=97.5,
+        price_change_m5=29.5,
         price_change_h1=50.4,
         pair_created_at_ms=now_ms - 6 * 60_000,
     )
     at_t6 = evaluate_anti_top(two_m6, cfg, now_ms=now_ms)
     sec_t6 = evaluate_security(two_m6, two_rc, now_ms=now_ms, require_fresh_grad=at_t6.is_fresh_grad_ignition)
-    audit_t6 = score_and_finalize(two_m6, sec_t6, at_t6, exec_ok, cfg)
+    audit_t6 = score_and_finalize(two_m6, sec_t6, at_t6, exec_ok, cfg, structure=st_b1)
     assert at_t6.passed and at_t6.is_fresh_grad_ignition and audit_t6.verdict == "ENTRY_READY"
 
     # --- 3. Pengaman negatif tetap menolak koin tidak layak ---
-    sub_1m = replace(beat_m1, pair_created_at_ms=now_ms - 30_000)  # 0.5m < 1.0m
+    sub_1m = replace(beat_m1, pair_created_at_ms=now_ms - 30_000)  # 0.5m < 3.0m
     assert not evaluate_anti_top(sub_1m, cfg, now_ms=now_ms).is_fresh_grad_ignition
 
     thin_lp = replace(beat_m1, liquidity_usd=6_000.0)  # < $7.2K
@@ -4673,9 +4687,419 @@ def test_v71_hamx_second_wave_grind_and_nova_multiday_replays() -> None:
     assert any(c.id == "pre_ath_extension" and not c.passed for c in at_para.checks)
 
 
+def test_v80_anti_dump_under_100k_and_diamond_hands_retention() -> None:
+    """v8.0 Replay & Regression Suite:
+    1. Clean <$100K ($62K, 22m) & >=$45K ($180K, 4h) diamond-hands tokens PASS end-to-end.
+    2. Universal <$250K Anti-Syndicate Shield vetoes Jito twin-bundle, Dev Serial Farmer,
+       and RPC burner wallets even on >=10m Jalur 1 & Jalur 3.
+    3. Fail-Closed Jupiter v2 vetoes <$250K when jup_token=None & require_jup_v2_strict=True.
+    4. Diamond-Hands Holder Retention vetoes >=$45K tokens with 5m exodus, 1h exodus,
+       whale clip-dumping (Sell/BuyClip >= 1.40x), quick-flipper churn (<8% net buyers),
+       near-equal seller/buyer ratio (>=92%), or 6h dollar bleed (<49%).
+    5. Structure v8.0 vetoes Local 15m VWAP chase (>+12% on <$100K), live 1m dump start
+       (2 red 1m / -4.5% 1m / 45% 1m wick), overhead bagholder wall (-35% DD), and
+       disables blind OHLCV fallback on <$100K.
+    6. Jalur 3 ($20K-$42K >=10m) & Jalur 4 ($20K-$42K 3-9m) remain active for clean setups
+       while rejecting thin low-LP / low-tx / >+45% spike traps.
+    """
+    from dataclasses import replace
+    from bot.scoring import score_and_finalize
+    from bot.structure import evaluate_candle_structure
 
+    cfg = BotConfig()
+    now_ms = 1_776_500_000_000
 
+    clean_rc = {
+        "score": 1,
+        "rugged": False,
+        "token": {"mintAuthority": None, "freezeAuthority": None},
+        "risks": [],
+        "markets": [{"lp": {"lpLockedPct": 99.5, "quoteUSD": 16_000.0}}],
+        "knownAccounts": {
+            "PoolVaultV80": {"type": "AMM", "name": "PumpSwap Vault"},
+        },
+        "topHolders": [
+            {"address": "PoolVaultV80", "owner": "PoolVaultV80", "pct": 14.0},
+            {"address": "H1", "owner": "H1", "pct": 3.2},
+            {"address": "H2", "owner": "H2", "pct": 2.8},
+            {"address": "H3", "owner": "H3", "pct": 2.5},
+            {"address": "H4", "owner": "H4", "pct": 2.1},
+            {"address": "H5", "owner": "H5", "pct": 1.9},
+            {"address": "H6", "owner": "H6", "pct": 1.7},
+            {"address": "H7", "owner": "H7", "pct": 1.5},
+            {"address": "H8", "owner": "H8", "pct": 1.3},
+            {"address": "H9", "owner": "H9", "pct": 1.1},
+            {"address": "H10", "owner": "H10", "pct": 0.9},
+        ],
+    }
+    clean_rpc_balances = [1.8, 3.4, 0.9, 5.2, 2.1, 0.65, 4.0, 1.2]
 
+    exec_ok = evaluate_execution_quotes(
+        {"outAmount": "1000000000", "priceImpactPct": "0.35"},
+        {"outAmount": "98800000", "priceImpactPct": "0.35"},
+        {"outAmount": "9800000000", "priceImpactPct": "1.9"},
+        {"outAmount": "952000000", "priceImpactPct": "2.0"},
+        cfg,
+    )
 
+    # 5m OHLCV: clean stair-step near Local 15m VWAP (+4.5% <= +12%)
+    candles_5m_clean = [
+        [100.0, 0.000050, 0.000054, 0.000049, 0.000053, 3_200.0],
+        [400.0, 0.000053, 0.000057, 0.000052, 0.000056, 3_800.0],
+        [700.0, 0.000056, 0.000060, 0.000055, 0.000059, 4_600.0],
+        [1000.0, 0.000059, 0.000063, 0.000058, 0.000062, 5_800.0],
+    ]
+    # 1m OHLCV: live healthy green follow-through (no dump start)
+    candles_1m_clean = [
+        [1000.0, 0.000059, 0.0000605, 0.0000588, 0.0000602, 1_200.0],
+        [1060.0, 0.0000602, 0.0000615, 0.0000600, 0.0000612, 1_450.0],
+        [1120.0, 0.0000612, 0.0000624, 0.0000610, 0.0000620, 1_700.0],
+    ]
 
+    # 1A. Clean <$100K ($62K, age 22m) Diamond-Hands -> ENTRY_READY
+    pair_62k = _make_pair(
+        mint="V80Clean62K111111111111111111111111111111111",
+        symbol="DIAMOND62K",
+        price_usd=0.000062,
+        market_cap=62_000.0,
+        liquidity_usd=21_000.0,
+        vol_m5=15_500.0,
+        vol_h1=72_000.0,
+        vol_h6=72_000.0,
+        vol_h24=72_000.0,
+        buys_m5=95,
+        sells_m5=52,
+        buys_h1=320,
+        sells_h1=190,
+        price_change_m5=9.5,
+        price_change_h1=42.0,
+        price_change_h6=42.0,
+        price_change_h24=42.0,
+        has_socials=True,
+        pair_created_at_ms=now_ms - 22 * 60_000,
+    )
+    jup_diamond = {
+        "organicScore": 74.0,
+        "audit": {
+            "topHoldersPercentage": 19.0,
+            "devBalancePercentage": 1.2,
+            "isSus": False,
+            "devMints": 2,
+            "devMigrations": 1,
+        },
+        "stats5m": {
+            "buyVolume": 9_920.0,       # 64%
+            "sellVolume": 5_580.0,      # Net +$4,340 >= $1,000
+            "buyOrganicVolume": 4_200.0,
+            "numBuys": 95,
+            "numSells": 52,             # SellClip = 107.3 vs BuyClip = 104.4 -> 1.03x
+            "numBuyers": 62,
+            "numSellers": 34,           # 54.8% < 92%
+            "numTraders": 82,
+            "numNetBuyers": 18,         # 22.0% >= 8%
+            "holderChange": 1.2,        # > -0.3%
+        },
+        "stats1h": {
+            "buyVolume": 44_000.0,
+            "sellVolume": 28_000.0,     # 61.1%
+            "holderChange": 4.5,        # > -1.5%
+        },
+    }
+    at_62k = evaluate_anti_top(pair_62k, cfg, now_ms=now_ms)
+    assert at_62k.passed, f"Clean 62K L2A failed: {[c.detail for c in at_62k.checks if not c.passed]}"
+    sec_62k = evaluate_security(
+        pair_62k,
+        clean_rc,
+        now_ms=now_ms,
+        jup_token=jup_diamond,
+        holder_sol_balances=clean_rpc_balances,
+        require_jup_v2_strict=True,
+    )
+    assert sec_62k.passed, f"Clean 62K L1 failed: {[c.detail for c in sec_62k.checks if not c.passed]}"
+    assert sec_62k.syndicate_shield_verified is True
+    assert sec_62k.holder_change_5m_pct == 1.2
+    assert sec_62k.sell_to_buy_ticket_ratio_5m < 1.2
+    st_62k = evaluate_candle_structure(
+        pair_62k, at_62k, candles_5m_clean, [], cfg, candles_1m=candles_1m_clean
+    )
+    assert st_62k.passed, f"Clean 62K L2B failed: {[c.detail for c in st_62k.checks if not c.passed]}"
+    audit_62k = score_and_finalize(pair_62k, sec_62k, at_62k, exec_ok, cfg, structure=st_62k)
+    assert audit_62k.verdict == "ENTRY_READY"
 
+    # 2A. Universal Anti-Syndicate Shield (<$250K): Jito Twin-Bundle (3x 2.0%) VETO on 62K age 22m
+    jito_bundle_rc = {
+        **clean_rc,
+        "topHolders": [
+            {"address": "PoolVaultV80", "owner": "PoolVaultV80", "pct": 14.0},
+            {"address": "J1", "owner": "J1", "pct": 2.00},
+            {"address": "J2", "owner": "J2", "pct": 2.00},
+            {"address": "J3", "owner": "J3", "pct": 2.01},
+            {"address": "H4", "owner": "H4", "pct": 1.6},
+            {"address": "H5", "owner": "H5", "pct": 1.4},
+            {"address": "H6", "owner": "H6", "pct": 1.2},
+            {"address": "H7", "owner": "H7", "pct": 1.1},
+        ],
+    }
+    sec_jito = evaluate_security(
+        pair_62k, jito_bundle_rc, now_ms=now_ms, jup_token=jup_diamond,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_jito.passed
+    assert any(c.id == "fresh_grad_bundle_guard" and not c.passed for c in sec_jito.checks)
+
+    # 2B. Dev Serial Farmer (14 mints, 1 migration) VETO on 62K
+    jup_serial_dev = {
+        **jup_diamond,
+        "audit": {**jup_diamond["audit"], "devMints": 14, "devMigrations": 1},
+    }
+    sec_dev_farm = evaluate_security(
+        pair_62k, clean_rc, now_ms=now_ms, jup_token=jup_serial_dev,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_dev_farm.passed
+    assert any(c.id == "fresh_grad_dev_reputation" and not c.passed for c in sec_dev_farm.checks)
+
+    # 2C. RPC Burner Wallets (6/8 < 0.15 SOL) VETO on 62K
+    burner_balances = [0.02, 0.04, 0.01, 0.08, 0.03, 0.05, 1.5, 2.0]
+    sec_burners = evaluate_security(
+        pair_62k, clean_rc, now_ms=now_ms, jup_token=jup_diamond,
+        holder_sol_balances=burner_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_burners.passed
+    assert any(c.id == "fresh_grad_wallet_quality" and not c.passed for c in sec_burners.checks)
+
+    # 2D. Fail-Closed Jupiter v2 (jup_token=None with require_jup_v2_strict=True) VETO on <$250K
+    sec_no_jup = evaluate_security(
+        pair_62k, clean_rc, now_ms=now_ms, jup_token=None,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_no_jup.passed
+    assert any(c.id == "real_money_orderflow" and not c.passed for c in sec_no_jup.checks)
+
+    # 3. Diamond-Hands Holder Retention on >=$45K ($180K, age 4h)
+    pair_180k = _make_pair(
+        mint="V80Diamond180K111111111111111111111111111111",
+        symbol="HOLD180K",
+        price_usd=0.00018,
+        market_cap=180_000.0,
+        liquidity_usd=48_000.0,
+        vol_m5=24_000.0,
+        vol_h1=135_000.0,
+        vol_h6=420_000.0,
+        vol_h24=620_000.0,
+        buys_m5=120,
+        sells_m5=70,
+        buys_h1=450,
+        sells_h1=280,
+        price_change_m5=8.0,
+        price_change_h1=35.0,
+        price_change_h6=65.0,
+        price_change_h24=85.0,
+        has_socials=True,
+        pair_created_at_ms=now_ms - 4 * 60 * 60_000,
+    )
+    jup_180k_ok = {
+        "organicScore": 76.0,
+        "audit": {"topHoldersPercentage": 18.0, "devBalancePercentage": 0.5, "isSus": False},
+        "stats5m": {
+            "buyVolume": 14_800.0,
+            "sellVolume": 9_200.0,
+            "buyOrganicVolume": 7_500.0,
+            "numBuys": 120,
+            "numSells": 70,
+            "numBuyers": 75,
+            "numSellers": 42,
+            "numTraders": 98,
+            "numNetBuyers": 20,
+            "holderChange": 0.6,
+        },
+        "stats1h": {"buyVolume": 80_000.0, "sellVolume": 55_000.0, "holderChange": 3.8},
+        "stats6h": {"buyVolume": 231_000.0, "sellVolume": 189_000.0},  # 55% >= 49%
+    }
+    sec_180k_ok = evaluate_security(
+        pair_180k, clean_rc, now_ms=now_ms, jup_token=jup_180k_ok,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert sec_180k_ok.passed, f"Clean 180K L1 failed: {[c.detail for c in sec_180k_ok.checks if not c.passed]}"
+
+    # 3A. 5m holder exodus (-0.8%) even when 1h is +4.0% -> VETO
+    jup_exodus_5m = {
+        **jup_180k_ok,
+        "stats5m": {**jup_180k_ok["stats5m"], "holderChange": -0.8},
+    }
+    sec_exodus_5m = evaluate_security(
+        pair_180k, clean_rc, now_ms=now_ms, jup_token=jup_exodus_5m,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_exodus_5m.passed
+    assert any(c.id == "holder_retention_diamond_hands" and not c.passed for c in sec_exodus_5m.checks)
+
+    # 3B. 1h holder exodus (-2.2% < -1.5%) -> VETO
+    jup_exodus_1h = {
+        **jup_180k_ok,
+        "stats1h": {**jup_180k_ok["stats1h"], "holderChange": -2.2},
+    }
+    sec_exodus_1h = evaluate_security(
+        pair_180k, clean_rc, now_ms=now_ms, jup_token=jup_exodus_1h,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_exodus_1h.passed
+    assert any(c.id == "holder_retention_diamond_hands" and not c.passed for c in sec_exodus_1h.checks)
+
+    # 3C. Whale / Early-holder clip dumping: SellClip 1.65x > BuyClip while BuyVol5m 56% (<60%) -> VETO
+    jup_whale_dump = {
+        **jup_180k_ok,
+        "stats5m": {
+            **jup_180k_ok["stats5m"],
+            "buyVolume": 13_440.0,      # 56.0%
+            "sellVolume": 10_560.0,     # 44.0%
+            "numBuys": 120,             # avg buy = $112
+            "numSells": 57,             # avg sell = $185.3 -> ratio 1.65x >= 1.40x!
+        },
+    }
+    sec_whale_dump = evaluate_security(
+        pair_180k, clean_rc, now_ms=now_ms, jup_token=jup_whale_dump,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_whale_dump.passed
+    assert any(c.id == "holder_retention_diamond_hands" and not c.passed for c in sec_whale_dump.checks)
+
+    # 3D. Quick-flipper churn: numNetBuyers=2 / numTraders=60 (3.3% < 8%) -> VETO
+    jup_churn = {
+        **jup_180k_ok,
+        "stats5m": {**jup_180k_ok["stats5m"], "numTraders": 60, "numNetBuyers": 2},
+    }
+    sec_churn = evaluate_security(
+        pair_180k, clean_rc, now_ms=now_ms, jup_token=jup_churn,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_churn.passed
+    assert any(c.id == "holder_retention_diamond_hands" and not c.passed for c in sec_churn.checks)
+
+    # 3E. Unique sellers matching buyers (29/30 = 96.7% >= 92%) -> VETO
+    jup_equal_sellers = {
+        **jup_180k_ok,
+        "stats5m": {**jup_180k_ok["stats5m"], "numBuyers": 30, "numSellers": 29},
+    }
+    sec_eq_sell = evaluate_security(
+        pair_180k, clean_rc, now_ms=now_ms, jup_token=jup_equal_sellers,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_eq_sell.passed
+    assert any(c.id == "holder_retention_diamond_hands" and not c.passed for c in sec_eq_sell.checks)
+
+    # 3F. 6h dollar bleed (BuyVol6h 46% < 49% on >=$45K age >=3h) -> VETO
+    jup_bleed_6h = {
+        **jup_180k_ok,
+        "stats6h": {"buyVolume": 193_200.0, "sellVolume": 226_800.0},  # 46%
+    }
+    sec_bleed_6h = evaluate_security(
+        pair_180k, clean_rc, now_ms=now_ms, jup_token=jup_bleed_6h,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_bleed_6h.passed
+    assert any(c.id == "holder_retention_diamond_hands" and not c.passed for c in sec_bleed_6h.checks)
+
+    # 4A. Structure v8.0: Local 15m VWAP chase (+18% > +12%) on <$100K age 35m -> VETO
+    pair_vwap_chase = replace(
+        pair_62k,
+        price_usd=0.000070,
+        price_change_m5=15.0,
+        pair_created_at_ms=now_ms - 35 * 60_000,
+    )
+    at_vwap = evaluate_anti_top(pair_vwap_chase, cfg, now_ms=now_ms)
+    candles_5m_chase = [
+        [100.0, 0.000053, 0.000055, 0.000052, 0.000054, 7_500.0],
+        [400.0, 0.000054, 0.000056, 0.000053, 0.000055, 9_000.0],
+        [700.0, 0.000055, 0.000058, 0.000054, 0.000057, 9_000.0],
+        [1000.0, 0.000057, 0.000072, 0.000057, 0.000070, 3_500.0],
+    ]
+    st_vwap = evaluate_candle_structure(
+        pair_vwap_chase, at_vwap, candles_5m_chase, [], cfg, candles_1m=candles_1m_clean
+    )
+    assert not st_vwap.passed
+    assert any(c.id == "anti_chase_vwap_ceiling" and not c.passed for c in st_vwap.checks)
+
+    # 4B. Structure v8.0: Live 1m dump start (2 red 1m candles + -4.5% drop) while 5m looks green -> VETO
+    candles_1m_dump = [
+        [1000.0, 0.000060, 0.000064, 0.000060, 0.0000635, 2_000.0],
+        [1060.0, 0.0000635, 0.0000638, 0.0000615, 0.0000618, 2_400.0],
+        [1120.0, 0.0000618, 0.0000620, 0.0000588, 0.0000590, 2_800.0],
+    ]
+    st_1m_dump = evaluate_candle_structure(
+        pair_62k, at_62k, candles_5m_clean, [], cfg, candles_1m=candles_1m_dump
+    )
+    assert not st_1m_dump.passed
+    assert any(c.id == "micro_1m_live_momentum" and not c.passed for c in st_1m_dump.checks)
+
+    # 4C. Structure v8.0: Overhead bagholder wall (-35% DD on <$100K without strong reclaim) -> VETO
+    candles_5m_bag = [
+        [100.0, 0.000080, 0.000092, 0.000078, 0.000090, 9_500.0],
+        [400.0, 0.000090, 0.000100, 0.000080, 0.000082, 12_000.0],
+        [700.0, 0.000082, 0.000083, 0.000062, 0.000064, 9_000.0],
+        [1000.0, 0.000064, 0.000067, 0.000061, 0.000065, 5_500.0],
+    ]
+    st_bag = evaluate_candle_structure(
+        pair_62k, at_62k, candles_5m_bag, [], cfg, candles_1m=candles_1m_clean
+    )
+    assert not st_bag.passed
+    assert any(c.id == "anti_bagholder_wall" and not c.passed for c in st_bag.checks)
+
+    # 4D. Structure v8.0: Blind OHLCV fallback disabled on <$100K -> VETO
+    st_empty = evaluate_candle_structure(pair_62k, at_62k, [], [], cfg)
+    assert not st_empty.passed
+    assert any(c.id == "ohlcv_intraday_fallback" and not c.passed for c in st_empty.checks)
+
+    # 5. Jalur 3 ($20K-$42K >=10m) & Jalur 4 ($20K-$42K 3-9m) remain ACTIVE for clean setups
+    #    and REJECT thin traps / vertical spikes.
+    jalur3_clean = _make_pair(
+        mint="V80Jalur3Clean111111111111111111111111111111",
+        symbol="J3CLEAN",
+        market_cap=30_000.0,
+        liquidity_usd=10_200.0,         # >= max($9K, 25% MC)
+        vol_m5=7_200.0,                 # >= $6K
+        vol_h1=28_000.0,
+        vol_h24=28_000.0,
+        buys_m5=54,
+        sells_m5=28,                    # 82 tx >= 35
+        buys_h1=180,
+        sells_h1=100,
+        price_change_m5=11.0,           # <= +16%
+        price_change_h1=45.0,           # <= +110%
+        price_change_h24=45.0,
+        has_socials=True,
+        pair_created_at_ms=now_ms - 18 * 60_000,
+    )
+    at_j3_ok = evaluate_anti_top(jalur3_clean, cfg, now_ms=now_ms)
+    assert at_j3_ok.is_micro_scalp is True
+    assert at_j3_ok.passed, f"Clean Jalur 3 failed: {[c.detail for c in at_j3_ok.checks if not c.passed]}"
+
+    jalur3_thin_trap = replace(jalur3_clean, liquidity_usd=7_200.0, vol_m5=3_000.0, buys_m5=12, sells_m5=8)
+    at_j3_trap = evaluate_anti_top(jalur3_thin_trap, cfg, now_ms=now_ms)
+    assert not at_j3_trap.passed
+
+    jalur4_clean = _make_pair(
+        mint="V80Jalur4Clean111111111111111111111111111111",
+        symbol="J4CLEAN",
+        market_cap=28_000.0,
+        liquidity_usd=9_800.0,          # >= $8.5K
+        vol_m5=22_000.0,                # >= $18K
+        vol_h1=22_000.0,
+        vol_h24=22_000.0,
+        buys_m5=140,
+        sells_m5=80,                    # 220 tx >= 75, avg $100 >= $32, buy 63.6% >= 58%
+        buys_h1=140,
+        sells_h1=80,
+        price_change_m5=28.0,           # <= +45%
+        price_change_h1=55.0,           # <= +120%
+        price_change_h24=55.0,
+        has_socials=True,
+        pair_created_at_ms=now_ms - 5 * 60_000,  # 3-9m window
+    )
+    at_j4_ok = evaluate_anti_top(jalur4_clean, cfg, now_ms=now_ms)
+    assert at_j4_ok.is_fresh_grad_ignition is True
+    assert at_j4_ok.passed, f"Clean Jalur 4 failed: {[c.detail for c in at_j4_ok.checks if not c.passed]}"
+
+    jalur4_spike_trap = replace(jalur4_clean, price_change_m5=72.0)  # > +45% FOMO spike
+    at_j4_spike = evaluate_anti_top(jalur4_spike_trap, cfg, now_ms=now_ms)
+    assert not at_j4_spike.passed

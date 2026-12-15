@@ -121,6 +121,10 @@ class SecurityResult:
     net_dollar_inflow_5m_usd: Optional[float] = None
     buy_vol_share_5m_pct: Optional[float] = None
     holder_change_1h_pct: Optional[float] = None
+    # v8.0 Diamond-Hands Holder Retention & Universal Anti-Syndicate Telemetry
+    holder_change_5m_pct: Optional[float] = None
+    sell_to_buy_ticket_ratio_5m: Optional[float] = None
+    syndicate_shield_verified: bool = False
 
 
 @dataclass(frozen=True)

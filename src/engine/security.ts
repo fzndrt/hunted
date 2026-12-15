@@ -94,6 +94,8 @@ export interface JupiterTokenV2Like {
   };
   stats5m?: {
     numTraders?: number;
+    numBuyers?: number;
+    numSellers?: number;
     numOrganicBuyers?: number;
     numNetBuyers?: number;
     buyVolume?: number;
@@ -102,6 +104,11 @@ export interface JupiterTokenV2Like {
     holderChange?: number;
   };
   stats1h?: {
+    buyVolume?: number;
+    sellVolume?: number;
+    holderChange?: number;
+  };
+  stats6h?: {
     buyVolume?: number;
     sellVolume?: number;
     holderChange?: number;
@@ -168,7 +175,8 @@ export function evaluateSecurityLayer(
   isFreshGrad = false,
   isMegaHype = false,
   jupToken: JupiterTokenV2Like | null = null,
-  holderSolBalances: number[] | null = null
+  holderSolBalances: number[] | null = null,
+  requireJupV2Strict = false
 ): SecurityAuditResult {
   const checks: GateCheck[] = [];
   const vetoReasons: string[] = [];
@@ -494,6 +502,8 @@ export function evaluateSecurityLayer(
     top10PurePct <= 28.0 &&
     totalHolders >= 1000;
 
+  const spotMcVal = asNum(pair.marketCap) || asNum(pair.fdv);
+  const isUnder100k = spotMcVal > 0 && spotMcVal < 100_000;
   const maxSingleAllowed = isMegaHype
     ? 5.5
     : isVeteranSwing
@@ -502,16 +512,19 @@ export function evaluateSecurityLayer(
     ? 11.0
     : totalHolders >= 2000 && insiderHoldersCount === 0 && (rugScoreVal === null || rugScoreVal <= 15)
     ? 8.0
+    : isUnder100k
+    ? 4.5
     : 6.5;
   const top10Ceiling = isMegaHype
     ? 24.0
     : isVeteranSwing
     ? 18.0
+    : isUnder100k && !cleanViralPareto
+    ? 24.0
     : outsidePoolPct >= 80 && totalHolders >= 1000 && insiderHoldersCount === 0 && maxSinglePurePct <= maxSingleAllowed
     ? Math.min(30.0, outsidePoolPct * 0.32)
     : 28.0;
 
-  const spotMcVal = asNum(pair.marketCap) || asNum(pair.fdv);
   const mcPerHolderUsd = totalHolders > 0 && spotMcVal > 0 ? Number((spotMcVal / totalHolders).toFixed(1)) : 0;
   const isDailyToken = ageMin >= 20 * 60;
   const megaHypeMinHolders =
@@ -654,7 +667,7 @@ export function evaluateSecurityLayer(
   }
 
   // =========================================================================
-  // v7.0 UNIVERSAL 4-PROOF REAL MONEY & ORGANIC GUARD (Jupiter Token v2)
+  // v8.0 UNIVERSAL REAL MONEY GUARD + DIAMOND-HANDS HOLDER RETENTION
   // =========================================================================
   let bundleInsiderPct = 0;
   let devMintsVal: number | null = null;
@@ -668,6 +681,8 @@ export function evaluateSecurityLayer(
   let netDollarInflow5mVal: number | null = null;
   let buyVolShare5mVal: number | null = null;
   let holderChange1hVal: number | null = null;
+  let holderChange5mVal: number | null = null;
+  let sellToBuyTicketRatio5mVal: number | null = null;
 
   const hasDexSocials = Array.isArray(pair.info?.socials) && pair.info.socials.length > 0;
   const hasDexWeb = Array.isArray(pair.info?.websites) && pair.info.websites.length > 0;
@@ -680,6 +695,24 @@ export function evaluateSecurityLayer(
   );
   const socialDnaVerified = hasDexSocials || hasDexWeb || jupHasSocials;
   let freshGrad6FactorPassed = false;
+  const isUnder250kZone = spotMcVal > 0 && spotMcVal < 250_000 && !isVeteranSwing && !isMegaHype;
+  const applyUniversalSyndicateShield = isFreshGrad || isUnder250kZone;
+  let syndicateShieldVerified = false;
+
+  if (requireJupV2Strict && !jupToken) {
+    checks.push({
+      id: 'real_money_orderflow',
+      layer: 'SECURITY',
+      label: '[v8.0] Fail-Closed Data Uang Riil & Retensi Holder (Jupiter v2)',
+      passed: false,
+      severity: 'HARD_VETO',
+      actual: 'JUPITER_V2_UNAVAILABLE',
+      threshold: 'Data aliran dolar & retensi holder Jupiter v2 WAJIB tersedia (< $250K)',
+      detail:
+        'DITOLAK (Fail-Closed v8.0): Data Jupiter Token v2 tidak tersedia/timeout — dilarang beli buta tanpa bukti arus dolar & retensi holder.',
+    });
+    vetoReasons.push('[v8.0 Fail-Closed] Data Jupiter v2 tidak tersedia untuk verifikasi arus dolar & retensi holder');
+  }
 
   if (jupToken) {
     if (typeof jupToken.organicScore === 'number') {
@@ -687,11 +720,14 @@ export function evaluateSecurityLayer(
     }
     const s5All = jupToken.stats5m;
     const s1hAll = jupToken.stats1h;
+    const s6hAll = jupToken.stats6h;
     if (typeof s5All?.numTraders === 'number') numTraders5mVal = Math.round(s5All.numTraders);
     if (typeof s5All?.numOrganicBuyers === 'number') {
       numOrganicBuyers5mVal = Math.round(s5All.numOrganicBuyers);
     }
     if (typeof s5All?.numNetBuyers === 'number') numNetBuyers5mVal = Math.round(s5All.numNetBuyers);
+    const numBuyers5mJup = typeof s5All?.numBuyers === 'number' ? Math.round(s5All.numBuyers) : null;
+    const numSellers5mJup = typeof s5All?.numSellers === 'number' ? Math.round(s5All.numSellers) : null;
 
     const buyVol5mAll = asNum(s5All?.buyVolume, 0);
     const sellVol5mAll = asNum(s5All?.sellVolume, 0);
@@ -707,18 +743,45 @@ export function evaluateSecurityLayer(
     const buyVolShare1hVal =
       totVol1hAll > 0 ? Number(((buyVol1hAll / totVol1hAll) * 100).toFixed(1)) : null;
 
+    const buyVol6hAll = asNum(s6hAll?.buyVolume, 0);
+    const sellVol6hAll = asNum(s6hAll?.sellVolume, 0);
+    const totVol6hAll = buyVol6hAll + sellVol6hAll;
+    const buyVolShare6hVal =
+      totVol6hAll > 0 ? Number(((buyVol6hAll / totVol6hAll) * 100).toFixed(1)) : null;
+
     const buyOrgVol5mAll =
       typeof s5All?.buyOrganicVolume === 'number' ? s5All.buyOrganicVolume : null;
     const holderChg5mAll = typeof s5All?.holderChange === 'number' ? s5All.holderChange : null;
     const holderChg1hAll = typeof s1hAll?.holderChange === 'number' ? s1hAll.holderChange : null;
+    if (holderChg5mAll !== null) {
+      holderChange5mVal = Number(holderChg5mAll.toFixed(2));
+    }
     if (holderChg1hAll !== null) {
       holderChange1hVal = Number(holderChg1hAll.toFixed(2));
     }
 
     if (s5All || s1hAll || organicScoreVal !== null) {
       const minOrgReq = isVeteranSwing || isMegaHype ? 35 : 40;
-      const rmDollar5mOk = !(totVol5mAll >= 1_500 && buyVolShare5mVal !== null && buyVolShare5mVal < 51);
-      const rmDollar1hOk = !(totVol1hAll >= 5_000 && buyVolShare1hVal !== null && buyVolShare1hVal < 49.5);
+      const minBuyVol5mReq = isUnder250kZone ? 55.0 : 52.0;
+      const minBuyVol1hReq = isUnder250kZone ? 51.5 : 49.5;
+      const minNetInflow5mReq = isUnder250kZone ? (spotMcVal < 45_000 ? 800 : 1_000) : 0;
+
+      const rmDollar5mOk = !(
+        totVol5mAll >= 1_500 &&
+        buyVolShare5mVal !== null &&
+        buyVolShare5mVal < minBuyVol5mReq
+      );
+      const rmNetInflowOk = !(
+        isUnder250kZone &&
+        totVol5mAll >= 1_500 &&
+        netDollarInflow5mVal !== null &&
+        netDollarInflow5mVal < minNetInflow5mReq
+      );
+      const rmDollar1hOk = !(
+        totVol1hAll >= 5_000 &&
+        buyVolShare1hVal !== null &&
+        buyVolShare1hVal < minBuyVol1hReq
+      );
       const rmOrgScoreOk = organicScoreVal === null || organicScoreVal >= minOrgReq;
       const minOrgVolRatioReq = organicScoreVal !== null && organicScoreVal >= 65 ? 0.015 : 0.1;
       const rmOrgVolOk = !(
@@ -727,28 +790,34 @@ export function evaluateSecurityLayer(
         buyOrgVol5mAll / buyVol5mAll < minOrgVolRatioReq
       );
       const rmNetBuyersOk = numNetBuyers5mVal === null || numNetBuyers5mVal > 0;
-      const rmHolderGrowthOk = !(
+      const rmHoldersOk = !(
         holderChg5mAll !== null &&
         holderChg1hAll !== null &&
-        holderChg5mAll < -0.5 &&
-        holderChg1hAll < -1.0
+        holderChg5mAll < -2.0 &&
+        holderChg1hAll < -4.0
       );
       const realMoneyOk =
         rmDollar5mOk &&
+        rmNetInflowOk &&
         rmDollar1hOk &&
         rmOrgScoreOk &&
         rmOrgVolOk &&
         rmNetBuyersOk &&
-        rmHolderGrowthOk;
+        rmHoldersOk;
 
       const rmReasons: string[] = [];
       if (!rmDollar5mOk) {
         rmReasons.push(
-          `Fake-Click Whale Dump 5m (BuyVol ${buyVolShare5mVal?.toFixed(1)}% < 51%, Net $${Math.round(netDollarInflow5mVal ?? 0).toLocaleString()})`
+          `Dominasi Beli Dolar 5m lemah (BuyVol ${buyVolShare5mVal?.toFixed(1)}% < ${minBuyVol5mReq}%, Net $${Math.round(netDollarInflow5mVal ?? 0).toLocaleString()})`
+        );
+      }
+      if (!rmNetInflowOk) {
+        rmReasons.push(
+          `Net Inflow 5m terlalu tipis ($${Math.round(netDollarInflow5mVal ?? 0).toLocaleString()} < +$${minNetInflow5mReq.toLocaleString()})`
         );
       }
       if (!rmDollar1hOk) {
-        rmReasons.push(`Distribusi Dolar 1h (BuyVol1h ${buyVolShare1hVal?.toFixed(1)}% < 49.5%)`);
+        rmReasons.push(`Distribusi Dolar 1h (BuyVol1h ${buyVolShare1hVal?.toFixed(1)}% < ${minBuyVol1hReq}%)`);
       }
       if (!rmOrgScoreOk) {
         rmReasons.push(`OrganicScore rendah (${organicScoreVal?.toFixed(1)} < ${minOrgReq})`);
@@ -760,8 +829,8 @@ export function evaluateSecurityLayer(
       if (!rmNetBuyersOk) {
         rmReasons.push(`Net Buyers 5m negatif/nol (${numNetBuyers5mVal})`);
       }
-      if (!rmHolderGrowthOk) {
-        rmReasons.push(`Holder kabur (5m ${holderChg5mAll?.toFixed(1)}%, 1h ${holderChg1hAll?.toFixed(1)}%)`);
+      if (!rmHoldersOk) {
+        rmReasons.push(`Holder kabur massal (5m ${holderChg5mAll?.toFixed(1)}%, 1h ${holderChg1hAll?.toFixed(1)}%)`);
       }
 
       const actualParts: string[] = [];
@@ -774,6 +843,9 @@ export function evaluateSecurityLayer(
       if (numNetBuyers5mVal !== null) {
         actualParts.push(`NetBuy ${numNetBuyers5mVal >= 0 ? '+' : ''}${numNetBuyers5mVal}`);
       }
+      if (holderChange5mVal !== null) {
+        actualParts.push(`HΔ5m ${holderChange5mVal >= 0 ? '+' : ''}${holderChange5mVal.toFixed(1)}%`);
+      }
       if (holderChange1hVal !== null) {
         actualParts.push(`HΔ1h ${holderChange1hVal >= 0 ? '+' : ''}${holderChange1hVal.toFixed(1)}%`);
       }
@@ -781,11 +853,11 @@ export function evaluateSecurityLayer(
       checks.push({
         id: 'real_money_orderflow',
         layer: 'SECURITY',
-        label: '[v7.1] 4-Bukti Uang Riil & Organik (Jupiter Token v2)',
+        label: '[v8.0] 4-Bukti Uang Riil & Organik (Jupiter Token v2)',
         passed: realMoneyOk,
         severity: 'HARD_VETO',
         actual: actualParts.length > 0 ? actualParts.join(' · ') : 'Terverifikasi',
-        threshold: `BuyVol5m >= 51%, BuyVol1h >= 49.5%, OrgScore >= ${minOrgReq}, OrgVol >= ${(minOrgVolRatioReq * 100).toFixed(1)}%, NetBuy > 0, Holder tidak kabur`,
+        threshold: `BuyVol5m >= ${minBuyVol5mReq}% (Net >= +$${minNetInflow5mReq}), BuyVol1h >= ${minBuyVol1hReq}%, OrgScore >= ${minOrgReq}, NetBuy > 0`,
         detail: realMoneyOk
           ? 'Arus dolar riil positif (pembeli organik dominan & bebas wash-bot/whale dump).'
           : `DITOLAK (Real Money Guard): ${rmReasons.join('; ')}.`,
@@ -793,13 +865,101 @@ export function evaluateSecurityLayer(
       if (!realMoneyOk) {
         vetoReasons.push(`[Real Money Guard] ${rmReasons[0]}`);
       }
+
+      // 10b. v8.0 DIAMOND-HANDS HOLDER RETENTION GUARD (Berlaku SEMUA jalur — khususnya MC >= $45K!)
+      const buysM5Count = Math.max(0, Math.round(asNum(pair.txns?.m5?.buys)));
+      const sellsM5Count = Math.max(0, Math.round(asNum(pair.txns?.m5?.sells)));
+      if (buyVol5mAll >= 1_500 && sellVol5mAll >= 1_000 && buysM5Count >= 10 && sellsM5Count >= 6) {
+        const avgBuyClip = buyVol5mAll / buysM5Count;
+        const avgSellClip = sellVol5mAll / sellsM5Count;
+        if (avgBuyClip > 0) {
+          sellToBuyTicketRatio5mVal = Number((avgSellClip / avgBuyClip).toFixed(2));
+        }
+      }
+
+      const holderExodus5m = holderChg5mAll !== null && holderChg5mAll < -0.3;
+      const max1hLossAllowed = isVeteranSwing || isMegaHype ? -2.5 : -1.5;
+      const holderExodus1h = holderChg1hAll !== null && holderChg1hAll < max1hLossAllowed;
+      const whaleClipDumping =
+        sellToBuyTicketRatio5mVal !== null &&
+        sellToBuyTicketRatio5mVal >= 1.4 &&
+        (buyVolShare5mVal === null || buyVolShare5mVal < 60.0);
+      const minNetHoldCount = spotMcVal >= 45_000 ? 4 : 3;
+      const quickFlipChurn =
+        numTraders5mVal !== null &&
+        numTraders5mVal >= 25 &&
+        numNetBuyers5mVal !== null &&
+        (numNetBuyers5mVal < minNetHoldCount || numNetBuyers5mVal / Math.max(1, numTraders5mVal) < 0.08);
+      const sellerPressureChurn =
+        numBuyers5mJup !== null &&
+        numSellers5mJup !== null &&
+        numBuyers5mJup >= 15 &&
+        numSellers5mJup >= numBuyers5mJup * 0.92;
+      const h6DollarBleed =
+        spotMcVal >= 45_000 &&
+        ageMin >= 180 &&
+        totVol6hAll >= 15_000 &&
+        buyVolShare6hVal !== null &&
+        buyVolShare6hVal < 49.0;
+
+      const retentionOk =
+        !holderExodus5m &&
+        !holderExodus1h &&
+        !whaleClipDumping &&
+        !quickFlipChurn &&
+        !sellerPressureChurn &&
+        !h6DollarBleed;
+      const retReasons: string[] = [];
+      if (holderExodus5m) {
+        retReasons.push(`eksodus holder 5m (${holderChg5mAll?.toFixed(2)}% < -0.3% — holder kabur sekarang)`);
+      }
+      if (holderExodus1h) {
+        retReasons.push(`eksodus holder 1h (${holderChg1hAll?.toFixed(2)}% < ${max1hLossAllowed}% — distribusi jangka pendek)`);
+      }
+      if (whaleClipDumping) {
+        retReasons.push(`whale/holder awal buang klip besar ke ritel (Sell/BuyClip ${sellToBuyTicketRatio5mVal?.toFixed(2)}x >= 1.40x)`);
+      }
+      if (quickFlipChurn) {
+        const netPct = ((numNetBuyers5mVal ?? 0) / Math.max(1, numTraders5mVal ?? 1)) * 100;
+        retReasons.push(`quick-flipper tinggi (hanya ${numNetBuyers5mVal}/${numTraders5mVal} = ${netPct.toFixed(0)}% trader yg menahan)`);
+      }
+      if (sellerPressureChurn) {
+        retReasons.push(`penjual unik hampir menyamai pembeli (${numSellers5mJup}S vs ${numBuyers5mJup}B)`);
+      }
+      if (h6DollarBleed) {
+        retReasons.push(`distribusi dolar 6h berkelanjutan (BuyVol6h ${buyVolShare6hVal?.toFixed(1)}% < 49%)`);
+      }
+
+      const retActualParts: string[] = [];
+      if (holderChange5mVal !== null) retActualParts.push(`HΔ5m ${holderChange5mVal >= 0 ? '+' : ''}${holderChange5mVal.toFixed(1)}%`);
+      if (holderChange1hVal !== null) retActualParts.push(`HΔ1h ${holderChange1hVal >= 0 ? '+' : ''}${holderChange1hVal.toFixed(1)}%`);
+      if (sellToBuyTicketRatio5mVal !== null) retActualParts.push(`Sell/BuyClip ${sellToBuyTicketRatio5mVal.toFixed(2)}x`);
+      if (numNetBuyers5mVal !== null && numTraders5mVal !== null && numTraders5mVal > 0) {
+        retActualParts.push(`HoldRate ${Math.round((numNetBuyers5mVal / numTraders5mVal) * 100)}%`);
+      }
+
+      checks.push({
+        id: 'holder_retention_diamond_hands',
+        layer: 'SECURITY',
+        label: '[v8.0] Retensi Holder Diamond-Hands (Anti Cepat Buang Barang / Quick-Flip)',
+        passed: retentionOk,
+        severity: 'HARD_VETO',
+        actual: retActualParts.length > 0 ? retActualParts.join(' · ') : 'Retensi Stabil',
+        threshold: `HΔ5m >= -0.3%, HΔ1h >= ${max1hLossAllowed}%, Sell/BuyClip < 1.40x, HoldRate >= 8%`,
+        detail: retentionOk
+          ? 'Holder konsisten menahan posisi (bebas eksodus 5m/1h, bebas klip jual whale, & rasio quick-flip rendah).'
+          : `DITOLAK (Holder Cepat Buang Barang): ${retReasons.join('; ')}.`,
+      });
+      if (!retentionOk) {
+        vetoReasons.push(`[Diamond-Hands Retention] ${retReasons[0]}`);
+      }
     }
   }
 
   // =========================================================================
-  // v6.3 JALUR 4 · 6-FACTOR ANTI-DUMP FRESH-GRADUATION SHIELD
+  // v8.0 UNIVERSAL ANTI-SYNDICATE SHIELD (Aktif untuk SEMUA koin < $250K!)
   // =========================================================================
-  if (isFreshGrad) {
+  if (applyUniversalSyndicateShield) {
     // --- FAKTOR 1: Anti-Jito-Bundle & Insider Cluster ---
     let insiderNetworksPct = 0;
     const insiderNetworks = Array.isArray(rug.insiderNetworks) ? rug.insiderNetworks : [];
@@ -843,32 +1003,32 @@ export function evaluateSecurityLayer(
       typeof jupToken?.audit?.botHoldersPercentage === 'number'
         ? jupToken.audit.botHoldersPercentage
         : null;
-    const botHoldersBad = botHoldersPct !== null && botHoldersPct > 25;
+    const botHoldersBad = botHoldersPct !== null && botHoldersPct > 20;
     const graphClusterBad =
       graphInsiders > 0 && (bundleInsiderPct > 8 || (insiderNetworks.length >= 2 && bundleInsiderPct >= 6));
     const bundleOk =
-      bundleInsiderPct <= 15 && !graphClusterBad && !twinBundleDetected && !botHoldersBad;
+      bundleInsiderPct <= 12 && !graphClusterBad && !twinBundleDetected && !botHoldersBad;
 
     checks.push({
       id: 'fresh_grad_bundle_guard',
       layer: 'SECURITY',
-      label: '[Faktor 1] Anti-Jito-Bundle & Insider Cluster',
+      label: '[v8.0 Anti-Sindikat] Anti-Jito-Bundle & Insider Cluster (< $250K)',
       passed: bundleOk,
       severity: 'HARD_VETO',
       actual: `Bundle/Insider ${bundleInsiderPct.toFixed(1)}% · Twin ${maxTwinBundleCount}W${
         botHoldersPct !== null ? ` · Bot ${botHoldersPct.toFixed(0)}%` : ''
       }`,
-      threshold: 'Bundle/Insider <= 15%, < 3 dompet kembar Jito, Bot <= 25%',
+      threshold: 'Bundle/Insider <= 12%, < 3 dompet kembar Jito, Bot <= 20%',
       detail: bundleOk
         ? `Bebas kluster Jito bundler/insider berat (${bundleInsiderPct.toFixed(1)}%).`
         : twinBundleDetected
-        ? `DITOLAK (Faktor 1): Kluster split-wallet Jito bundler (${maxTwinBundleCount} dompet identik = ${maxTwinBundleTotal.toFixed(1)}%).`
+        ? `DITOLAK (Anti-Sindikat): Kluster split-wallet Jito bundler (${maxTwinBundleCount} dompet identik = ${maxTwinBundleTotal.toFixed(1)}%).`
         : botHoldersBad
-        ? `DITOLAK (Faktor 1): Bot holders terlalu tinggi (${botHoldersPct?.toFixed(1)}% > 25%).`
-        : `DITOLAK (Faktor 1): Jito Bundle / Insider Cluster aktif (${bundleInsiderPct.toFixed(1)}%).`,
+        ? `DITOLAK (Anti-Sindikat): Bot holders terlalu tinggi (${botHoldersPct?.toFixed(1)}% > 20%).`
+        : `DITOLAK (Anti-Sindikat): Jito Bundle / Insider Cluster aktif (${bundleInsiderPct.toFixed(1)}%).`,
     });
     if (!bundleOk) {
-      vetoReasons.push(`[Faktor 1] Jito Bundle / Insider Cluster terdeteksi (${bundleInsiderPct.toFixed(1)}%)`);
+      vetoReasons.push(`[Anti-Sindikat] Jito Bundle / Insider Cluster terdeteksi (${bundleInsiderPct.toFixed(1)}%)`);
     }
 
     // --- FAKTOR 2: Rekam Jejak Wallet Dev (Anti Serial Farmer) ---
@@ -882,17 +1042,19 @@ export function evaluateSecurityLayer(
         devMintsVal !== null && devMintsVal > 0 && devMigrationsVal !== null
           ? devMigrationsVal / devMintsVal
           : 1;
+      const isCtoMatured = isDailyToken && totalHolders >= 600 && creatorBalancePct <= 0.1;
       const isSerialFarmer =
-        (devMintsVal !== null && devMintsVal >= 15) ||
-        (devMintsVal !== null &&
-          devMintsVal >= 6 &&
-          ((devMigrationsVal ?? 0) <= 1 || migRatio < 0.25));
+        !isCtoMatured &&
+        ((devMintsVal !== null && devMintsVal >= 15) ||
+          (devMintsVal !== null &&
+            devMintsVal >= 6 &&
+            ((devMigrationsVal ?? 0) <= 1 || migRatio < 0.25)));
       const devRepOk = !isJupSus && !isSerialFarmer;
 
       checks.push({
         id: 'fresh_grad_dev_reputation',
         layer: 'SECURITY',
-        label: '[Faktor 2] Rekam Jejak Dev (Anti Serial Farmer)',
+        label: '[v8.0 Anti-Sindikat] Rekam Jejak Dev (Anti Serial Farmer & isSus)',
         passed: devRepOk,
         severity: 'HARD_VETO',
         actual: `Mints ${devMintsVal ?? '?'} · Lulus ${devMigrationsVal ?? '?'}${isJupSus ? ' · SUS!' : ''}`,
@@ -900,27 +1062,21 @@ export function evaluateSecurityLayer(
         detail: devRepOk
           ? `Riwayat dev bersih (Mints=${devMintsVal ?? '?'}, Migrasi=${devMigrationsVal ?? '?'}).`
           : isJupSus
-          ? 'DITOLAK (Faktor 2): Token/Dev ditandai mencurigakan (isSus) oleh Jupiter.'
-          : `DITOLAK (Faktor 2): Dev Serial Farmer terdeteksi (${devMintsVal} koin dibuat, hanya ${devMigrationsVal ?? 0} lulus).`,
+          ? 'DITOLAK (Anti-Sindikat): Token/Dev ditandai mencurigakan (isSus) oleh Jupiter.'
+          : `DITOLAK (Anti-Sindikat): Dev Serial Farmer terdeteksi (${devMintsVal} koin dibuat, hanya ${devMigrationsVal ?? 0} lulus).`,
       });
       if (!devRepOk) {
         vetoReasons.push(
           isJupSus
-            ? '[Faktor 2] Dev/Token ditandai isSus oleh Jupiter'
-            : `[Faktor 2] Dev Serial Farmer (${devMintsVal} mints, ${devMigrationsVal ?? 0} migrasi)`
+            ? '[Anti-Sindikat] Dev/Token ditandai isSus oleh Jupiter'
+            : `[Anti-Sindikat] Dev Serial Farmer (${devMintsVal} mints, ${devMigrationsVal ?? 0} migrasi)`
         );
       }
     }
 
-    // --- FAKTOR 3: Pembeli Unik Bersih vs Volume Bot ---
-    if (jupToken) {
-      if (typeof jupToken.organicScore === 'number') {
-        organicScoreVal = Number(jupToken.organicScore.toFixed(1));
-      }
+    // --- FAKTOR 3: Pembeli Unik Bersih vs Volume Bot (khusus Jalur 4 Fresh-Grad) ---
+    if (isFreshGrad && jupToken) {
       const s5 = jupToken.stats5m;
-      if (typeof s5?.numTraders === 'number') numTraders5mVal = Math.round(s5.numTraders);
-      if (typeof s5?.numOrganicBuyers === 'number') numOrganicBuyers5mVal = Math.round(s5.numOrganicBuyers);
-      if (typeof s5?.numNetBuyers === 'number') numNetBuyers5mVal = Math.round(s5.numNetBuyers);
       const buyVol5m = asNum(s5?.buyVolume, 0);
       const buyOrgVol5m = typeof s5?.buyOrganicVolume === 'number' ? s5.buyOrganicVolume : null;
 
@@ -961,7 +1117,7 @@ export function evaluateSecurityLayer(
       }
     }
 
-    // --- FAKTOR 5: Kualitas Dompet Pembeli (Anti Burner/Sybil Cluster via RPC) ---
+    // --- FAKTOR 5: Kualitas Dompet Pembeli (Anti Burner/Sybil Cluster via RPC untuk SEMUA < $250K!) ---
     if (Array.isArray(holderSolBalances) && holderSolBalances.length >= 4) {
       const nBal = holderSolBalances.length;
       const dustWallets = holderSolBalances.filter((b) => b < 0.15).length;
@@ -983,42 +1139,46 @@ export function evaluateSecurityLayer(
       checks.push({
         id: 'fresh_grad_wallet_quality',
         layer: 'SECURITY',
-        label: '[Faktor 5] Kualitas Dompet Pembeli (Anti Burner/Sybil RPC)',
+        label: '[v8.0 Anti-Sindikat] Kualitas Dompet Top-Holder (Anti Burner/Sybil RPC)',
         passed: walletQualityOk,
         severity: 'HARD_VETO',
         actual: `Dompet Sehat ${healthyWallets}/${nBal} (>=0.25 SOL) · Burner <0.15 SOL: ${freshWalletClusterPctVal.toFixed(0)}%`,
         threshold: 'Burner < 60% & bebas kluster funding SOL identik (>= 4 dompet)',
         detail: walletQualityOk
           ? `Pembeli teratas didominasi dompet aktif ber-saldo SOL nyata (${healthyWallets}/${nBal} sehat).`
-          : `DITOLAK (Faktor 5): Kluster Fresh-Wallet/Burner Sybil (${freshWalletClusterPctVal.toFixed(0)}% < 0.15 SOL, ${maxSameSolCluster} saldo identik).`,
+          : `DITOLAK (Anti-Sindikat RPC): Kluster Fresh-Wallet/Burner Sybil (${freshWalletClusterPctVal.toFixed(0)}% < 0.15 SOL, ${maxSameSolCluster} saldo identik).`,
       });
       if (!walletQualityOk) {
-        vetoReasons.push(`[Faktor 5] Kluster Burner/Fresh-Wallet Sybil (${freshWalletClusterPctVal.toFixed(0)}% < 0.15 SOL)`);
+        vetoReasons.push(`[Anti-Sindikat RPC] Kluster Burner/Fresh-Wallet Sybil (${freshWalletClusterPctVal.toFixed(0)}% < 0.15 SOL)`);
       }
     }
 
-    // --- FAKTOR 6: Identitas Sosial & Profil Aktif ---
-    checks.push({
-      id: 'fresh_grad_social_dna',
-      layer: 'SECURITY',
-      label: '[Faktor 6] Identitas Sosial & Profil Aktif (Anti Koin Kosongan)',
-      passed: socialDnaVerified,
-      severity: 'HARD_VETO',
-      actual: socialDnaVerified
-        ? `Aktif (${pair.info?.socials?.length ?? 0} sosial${hasDexWeb ? ', Web' : ''}${jupHasSocials ? ', JupMeta' : ''})`
-        : 'KOSONG (0 Sosial & 0 Website)',
-      threshold: 'Wajib memiliki minimal 1 tautan Sosial (X/TG) atau Website aktif',
-      detail: socialDnaVerified
-        ? 'Identitas komunitas/sosial terverifikasi (bukan koin kosongan sekali buang).'
-        : 'DITOLAK (Faktor 6): Koin kosongan tanpa X/Telegram/Website — rawan hit-and-run dump.',
-    });
-    if (!socialDnaVerified) {
-      vetoReasons.push('[Faktor 6] Koin kosongan tanpa Sosial/Website (hit-and-run)');
+    // --- FAKTOR 6: Identitas Sosial & Profil Aktif (Jalur 3 & Jalur 4) ---
+    if (isFreshGrad || isMicroScalp) {
+      checks.push({
+        id: 'fresh_grad_social_dna',
+        layer: 'SECURITY',
+        label: '[Faktor 6] Identitas Sosial & Profil Aktif (Anti Koin Kosongan)',
+        passed: socialDnaVerified,
+        severity: 'HARD_VETO',
+        actual: socialDnaVerified
+          ? `Aktif (${pair.info?.socials?.length ?? 0} sosial${hasDexWeb ? ', Web' : ''}${jupHasSocials ? ', JupMeta' : ''})`
+          : 'KOSONG (0 Sosial & 0 Website)',
+        threshold: 'Wajib memiliki minimal 1 tautan Sosial (X/TG) atau Website aktif',
+        detail: socialDnaVerified
+          ? 'Identitas komunitas/sosial terverifikasi (bukan koin kosongan sekali buang).'
+          : 'DITOLAK (Faktor 6): Koin kosongan tanpa X/Telegram/Website — rawan hit-and-run dump.',
+      });
+      if (!socialDnaVerified) {
+        vetoReasons.push('[Faktor 6] Koin kosongan tanpa Sosial/Website (hit-and-run)');
+      }
     }
 
-    freshGrad6FactorPassed = checks
-      .filter((c) => c.id.startsWith('fresh_grad_'))
-      .every((c) => c.passed);
+    const shieldChecks = checks.filter((c) => c.id.startsWith('fresh_grad_'));
+    syndicateShieldVerified = shieldChecks.length > 0 && shieldChecks.every((c) => c.passed);
+    if (isFreshGrad) {
+      freshGrad6FactorPassed = syndicateShieldVerified;
+    }
   }
 
   return {
@@ -1060,6 +1220,9 @@ export function evaluateSecurityLayer(
       netDollarInflow5mUsd: netDollarInflow5mVal,
       buyVolShare5mPct: buyVolShare5mVal,
       holderChange1hPct: holderChange1hVal,
+      holderChange5mPct: holderChange5mVal,
+      sellToBuyTicketRatio5m: sellToBuyTicketRatio5mVal,
+      syndicateShieldVerified,
     },
   };
 }

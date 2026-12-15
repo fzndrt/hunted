@@ -103,7 +103,10 @@ async def audit_pair(
         fetch_rugcheck_report(client, pair.mint, pair=pair, solana_rpc_url=cfg.solana_rpc_url, cfg=cfg),
         fetch_jupiter_token_v2(client, pair.mint, cfg=cfg),
     )
-    if anti_top.is_fresh_grad_ignition:
+    # v8.0 Universal Anti-Syndicate & Fail-Closed Real Money Guard:
+    # Jalankan RPC Burner-Wallet Check & Fail-Closed Jupiter v2 untuk SEMUA koin intraday < $250K (bukan hanya Jalur 4!).
+    is_intraday_under_250k = anti_top.spot_mc < 250_000.0 and anti_top.age_minutes < 1_200.0
+    if (anti_top.is_fresh_grad_ignition or is_intraday_under_250k) and rugcheck:
         top_owners = extract_top_pure_holder_owners(rugcheck, pair=pair, limit=10)
         if len(top_owners) >= 4:
             holder_sol_balances = await fetch_top_holder_sol_balances(
@@ -121,6 +124,7 @@ async def audit_pair(
         require_mega_hype=anti_top.is_mega_hype_conviction,
         jup_token=jup_token,
         holder_sol_balances=holder_sol_balances,
+        require_jup_v2_strict=is_intraday_under_250k,
     )
 
     # Layer 2B: Verifikasi Struktur Candle OHLCV asli (Anti-Pucuk Blow-Off & Klasifikasi Konsolidasi Harian)
@@ -271,27 +275,20 @@ async def run_scan_cycle(
             p.vol_h1,
         )
 
-    # Jalur 4 (Fresh-Grad Ignition 1–9m) & Jalur 3 (Micro-Scalp >=10m, $20K–$42K → TP $70K):
-    # v7.0: Sertakan Post-Dip Reclaim & Early Long-Breath (Vol5m >= $2.5K, LP >= $9K, sosmed terverifikasi, 24h <= +500%)
+    # Jalur 4 (Fresh-Grad Ignition 3–9m) & Jalur 3 (Micro-Scalp >=10m, $20K–$42K → TP $70K):
+    # v8.0 Anti-Dump: hapus celah volume tipis $2.5K; wajib LP >= $8.5K, Vol5m >= $6.5K, sosmed aktif, & tidak mengejar spike > +45%!
     micro_scalp_pool = [
         p
         for p in candidates
         if (
             19_500.0 <= p.market_cap <= 43_000.0
-            and p.liquidity_usd >= 7_200.0
+            and p.liquidity_usd >= 8_500.0
             and (p.liquidity_usd / max(1.0, p.market_cap)) >= 0.22
             and p.dex_id.strip().lower() not in BONDING_CURVE_DEX_IDS
             and (not p.is_boosted)
-            and (
-                p.vol_m5 >= 3_000.0
-                or (
-                    p.vol_m5 >= 2_500.0
-                    and p.liquidity_usd >= 9_000.0
-                    and (p.has_socials or p.has_website)
-                    and p.price_change_h24 <= 500.0
-                )
-            )
-            and p.price_change_m5 >= 1.0
+            and (p.has_socials or p.has_website)
+            and p.vol_m5 >= 6_500.0
+            and 1.0 <= p.price_change_m5 <= 45.0
         )
     ]
     micro_scalp_pool.sort(

@@ -94,6 +94,9 @@ export interface SecurityAuditResult {
     netDollarInflow5mUsd?: number | null;
     buyVolShare5mPct?: number | null;
     holderChange1hPct?: number | null;
+    holderChange5mPct?: number | null;
+    sellToBuyTicketRatio5m?: number | null;
+    syndicateShieldVerified?: boolean;
   };
 }
 

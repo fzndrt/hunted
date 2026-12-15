@@ -563,6 +563,7 @@ def evaluate_security(
     require_mega_hype: bool = False,
     jup_token: Optional[dict[str, Any]] = None,
     holder_sol_balances: Optional[list[float]] = None,
+    require_jup_v2_strict: bool = False,
 ) -> SecurityResult:
     checks: list[GateCheck] = []
 
@@ -1032,6 +1033,10 @@ def evaluate_security(
     elif total_holders >= 2_000 and insider_count == 0 and (rc_score is not None and rc_score <= 15):
         max_top1_allowed = 8.0
         max_top10_allowed = 30.0
+    elif pair.market_cap < 100_000.0:
+        # v8.0 Anti-Dump < $100K: di LP $8K–$20K, 1 whale > 4.5% saja bisa banting harga -30% dalam 1 transaksi!
+        max_top1_allowed = 4.5
+        max_top10_allowed = 24.0
     else:
         max_top1_allowed = 6.5
         max_top10_allowed = 30.0
@@ -1077,7 +1082,7 @@ def evaluate_security(
         )
     )
 
-    # 10. v7.0 Universal 4-Proof Real Money & Organic Orderflow Guard (Jupiter Token v2 untuk SEMUA jalur)
+    # 10. v8.0 Universal Real Money Guard + Diamond-Hands Holder Retention (Anti Cepat Buang Barang!)
     bundle_insider_pct = round(insider_holders_pct, 2)
     dev_mints_val: Optional[int] = None
     dev_migrations_val: Optional[int] = None
@@ -1090,6 +1095,8 @@ def evaluate_security(
     net_dollar_inflow_5m_val: Optional[float] = None
     buy_vol_share_5m_val: Optional[float] = None
     holder_change_1h_val: Optional[float] = None
+    holder_change_5m_val: Optional[float] = None
+    sell_to_buy_ticket_ratio_5m_val: Optional[float] = None
     jup_has_socials = bool(
         isinstance(jup_token, dict)
         and (
@@ -1101,6 +1108,27 @@ def evaluate_security(
     )
     social_dna_verified = bool(pair.has_socials or pair.has_website or jup_has_socials)
     fresh_grad_6factor_passed = False
+    is_under_250k_zone = (
+        pair.market_cap < 250_000.0
+        and (not require_veteran_swing)
+        and (not require_mega_hype)
+    )
+    apply_universal_syndicate_shield = require_fresh_grad or is_under_250k_zone
+    syndicate_shield_verified = False
+
+    if require_jup_v2_strict and not (isinstance(jup_token, dict) and jup_token):
+        checks.append(
+            GateCheck(
+                id="real_money_orderflow",
+                layer="SECURITY",
+                label="[v8.0] Fail-Closed Data Uang Riil & Retensi Holder (Jupiter v2)",
+                passed=False,
+                severity="VETO",
+                actual="JUPITER_V2_UNAVAILABLE",
+                threshold="Data aliran dolar & retensi holder Jupiter v2 WAJIB tersedia (< $250K)",
+                detail="DITOLAK (Fail-Closed v8.0): Data Jupiter Token v2 tidak tersedia/timeout — dilarang beli buta tanpa bukti arus dolar & retensi holder.",
+            )
+        )
 
     if isinstance(jup_token, dict) and jup_token:
         raw_org_all = jup_token.get("organicScore")
@@ -1108,12 +1136,23 @@ def evaluate_security(
             organic_score_val = round(float(raw_org_all), 1)
         stats5m_all = jup_token.get("stats5m") if isinstance(jup_token.get("stats5m"), dict) else {}
         stats1h_all = jup_token.get("stats1h") if isinstance(jup_token.get("stats1h"), dict) else {}
+        stats6h_all = jup_token.get("stats6h") if isinstance(jup_token.get("stats6h"), dict) else {}
         if isinstance(stats5m_all.get("numTraders"), (int, float)):
             num_traders_5m_val = int(stats5m_all["numTraders"])
         if isinstance(stats5m_all.get("numOrganicBuyers"), (int, float)):
             num_organic_buyers_5m_val = int(stats5m_all["numOrganicBuyers"])
         if isinstance(stats5m_all.get("numNetBuyers"), (int, float)):
             num_net_buyers_5m_val = int(stats5m_all["numNetBuyers"])
+        num_buyers_5m_jup = (
+            int(stats5m_all["numBuyers"])
+            if isinstance(stats5m_all.get("numBuyers"), (int, float))
+            else None
+        )
+        num_sellers_5m_jup = (
+            int(stats5m_all["numSellers"])
+            if isinstance(stats5m_all.get("numSellers"), (int, float))
+            else None
+        )
 
         buy_vol_5m_all = float(stats5m_all.get("buyVolume") or 0.0)
         sell_vol_5m_all = float(stats5m_all.get("sellVolume") or 0.0)
@@ -1127,6 +1166,13 @@ def evaluate_security(
         tot_vol_1h_all = buy_vol_1h_all + sell_vol_1h_all
         buy_vol_share_1h_val = (
             round((buy_vol_1h_all / tot_vol_1h_all) * 100.0, 1) if tot_vol_1h_all > 0 else None
+        )
+
+        buy_vol_6h_all = float(stats6h_all.get("buyVolume") or 0.0)
+        sell_vol_6h_all = float(stats6h_all.get("sellVolume") or 0.0)
+        tot_vol_6h_all = buy_vol_6h_all + sell_vol_6h_all
+        buy_vol_share_6h_val = (
+            round((buy_vol_6h_all / tot_vol_6h_all) * 100.0, 1) if tot_vol_6h_all > 0 else None
         )
 
         buy_org_vol_5m_all = (
@@ -1144,25 +1190,39 @@ def evaluate_security(
             if isinstance(stats1h_all.get("holderChange"), (int, float))
             else None
         )
+        if holder_chg_5m_all is not None:
+            holder_change_5m_val = round(holder_chg_5m_all, 2)
         if holder_chg_1h_all is not None:
             holder_change_1h_val = round(holder_chg_1h_all, 2)
 
         if bool(stats5m_all) or bool(stats1h_all) or organic_score_val is not None:
             min_org_req = 35.0 if (require_veteran_swing or require_mega_hype) else 40.0
+            # v8.0 Strict Dollar Dominance: untuk < $250K wajib BuyVol5m >= 55% & BuyVol1h >= 51.5% + Net Inflow nyata!
+            min_buy_vol_5m_req = 55.0 if is_under_250k_zone else 52.0
+            min_buy_vol_1h_req = 51.5 if is_under_250k_zone else 49.5
+            min_net_inflow_5m_req = (
+                (800.0 if pair.market_cap < 45_000.0 else 1_000.0)
+                if is_under_250k_zone
+                else 0.0
+            )
             rm_dollar_5m_ok = not (
                 tot_vol_5m_all >= 1_500.0
                 and buy_vol_share_5m_val is not None
-                and buy_vol_share_5m_val < 51.0
+                and buy_vol_share_5m_val < min_buy_vol_5m_req
+            )
+            rm_net_inflow_ok = not (
+                is_under_250k_zone
+                and tot_vol_5m_all >= 1_500.0
+                and net_dollar_inflow_5m_val is not None
+                and net_dollar_inflow_5m_val < min_net_inflow_5m_req
             )
             rm_dollar_1h_ok = not (
                 tot_vol_1h_all >= 5_000.0
                 and buy_vol_share_1h_val is not None
-                and buy_vol_share_1h_val < 49.5
+                and buy_vol_share_1h_val < min_buy_vol_1h_req
             )
             rm_org_score_ok = organic_score_val is None or organic_score_val >= min_org_req
             # v7.1 Kalibrasi Axiom/Photon/Trojan: 90%+ trader memecoin asli memakai terminal eksekusi non-UI jup.ag
-            # (contoh riil $HAMX OrgScore 75 dgn OrgVol 6.2%, $NOVA OrgScore 70.4 dgn OrgVol 5.7%).
-            # Saat OrgScore >= 65, hanya veto bot murni (< 1.5%); saat OrgScore < 65, wajib >= 10% OrgVol.
             min_org_vol_ratio_req = 0.015 if (organic_score_val is not None and organic_score_val >= 65.0) else 0.10
             rm_org_vol_ok = not (
                 buy_vol_5m_all >= 3_000.0
@@ -1170,27 +1230,32 @@ def evaluate_security(
                 and (buy_org_vol_5m_all / buy_vol_5m_all) < min_org_vol_ratio_req
             )
             rm_net_buyers_ok = num_net_buyers_5m_val is None or num_net_buyers_5m_val > 0
-            rm_holder_growth_ok = not (
+            rm_holders_ok = not (
                 holder_chg_5m_all is not None
                 and holder_chg_1h_all is not None
-                and holder_chg_5m_all < -0.5
-                and holder_chg_1h_all < -1.0
+                and holder_chg_5m_all < -2.0
+                and holder_chg_1h_all < -4.0
             )
             real_money_ok = (
                 rm_dollar_5m_ok
+                and rm_net_inflow_ok
                 and rm_dollar_1h_ok
                 and rm_org_score_ok
                 and rm_org_vol_ok
                 and rm_net_buyers_ok
-                and rm_holder_growth_ok
+                and rm_holders_ok
             )
             rm_reasons: list[str] = []
             if not rm_dollar_5m_ok:
                 rm_reasons.append(
-                    f"Fake-Click Whale Dump 5m (BuyVol {buy_vol_share_5m_val:.1f}% < 51%, Net ${net_dollar_inflow_5m_val:+,.0f})"
+                    f"Dominasi Beli Dolar 5m lemah (BuyVol {buy_vol_share_5m_val:.1f}% < {min_buy_vol_5m_req:.0f}%, Net ${net_dollar_inflow_5m_val:+,.0f})"
+                )
+            if not rm_net_inflow_ok:
+                rm_reasons.append(
+                    f"Net Inflow 5m terlalu tipis (${net_dollar_inflow_5m_val:+,.0f} < +${min_net_inflow_5m_req:,.0f} — rawan dibanting 1 transaksi jual)"
                 )
             if not rm_dollar_1h_ok:
-                rm_reasons.append(f"Distribusi Dolar 1h (BuyVol1h {buy_vol_share_1h_val:.1f}% < 49.5%)")
+                rm_reasons.append(f"Distribusi Dolar 1h (BuyVol1h {buy_vol_share_1h_val:.1f}% < {min_buy_vol_1h_req:.1f}%)")
             if not rm_org_score_ok:
                 rm_reasons.append(f"OrganicScore rendah ({organic_score_val:.1f} < {min_org_req:.0f})")
             if not rm_org_vol_ok:
@@ -1198,10 +1263,8 @@ def evaluate_security(
                 rm_reasons.append(f"Wash-Bot 5m (Volume Organik hanya {org_pct_5m:.1f}% < {min_org_vol_ratio_req * 100.0:.1f}%)")
             if not rm_net_buyers_ok:
                 rm_reasons.append(f"Net Buyers 5m negatif/nol ({num_net_buyers_5m_val})")
-            if not rm_holder_growth_ok:
-                rm_reasons.append(
-                    f"Holder kabur (5m {holder_chg_5m_all:+.1f}%, 1h {holder_chg_1h_all:+.1f}%)"
-                )
+            if not rm_holders_ok:
+                rm_reasons.append(f"Holder kabur massal (5m {holder_chg_5m_all:+.1f}%, 1h {holder_chg_1h_all:+.1f}%)")
 
             actual_parts: list[str] = []
             if buy_vol_share_5m_val is not None and net_dollar_inflow_5m_val is not None:
@@ -1210,6 +1273,8 @@ def evaluate_security(
                 actual_parts.append(f"Org {organic_score_val:.0f}")
             if num_net_buyers_5m_val is not None:
                 actual_parts.append(f"NetBuy {num_net_buyers_5m_val:+d}")
+            if holder_change_5m_val is not None:
+                actual_parts.append(f"HΔ5m {holder_change_5m_val:+.1f}%")
             if holder_change_1h_val is not None:
                 actual_parts.append(f"HΔ1h {holder_change_1h_val:+.1f}%")
 
@@ -1217,21 +1282,112 @@ def evaluate_security(
                 GateCheck(
                     id="real_money_orderflow",
                     layer="SECURITY",
-                    label="[v7.1] 4-Bukti Uang Riil & Organik (Jupiter Token v2)",
+                    label="[v8.0] 4-Bukti Uang Riil & Organik (Jupiter Token v2)",
                     passed=real_money_ok,
                     severity="PASS" if real_money_ok else "VETO",
                     actual=" · ".join(actual_parts) if actual_parts else "Terverifikasi",
-                    threshold=f"BuyVol5m >= 51%, BuyVol1h >= 49.5%, OrgScore >= {min_org_req:.0f}, OrgVol >= {min_org_vol_ratio_req * 100.0:.1f}%, NetBuy > 0, Holder tidak kabur",
+                    threshold=(
+                        f"BuyVol5m >= {min_buy_vol_5m_req:.0f}%, Net5m >= +${min_net_inflow_5m_req:,.0f}, BuyVol1h >= {min_buy_vol_1h_req:.1f}%, OrgScore >= {min_org_req:.0f}, NetBuy > 0"
+                        if is_under_250k_zone
+                        else f"BuyVol5m >= {min_buy_vol_5m_req:.0f}%, BuyVol1h >= {min_buy_vol_1h_req:.1f}%, OrgScore >= {min_org_req:.0f}, NetBuy > 0"
+                    ),
                     detail=(
-                        "Arus dolar riil positif (pembeli organik dominan & bebas wash-bot/whale dump)."
+                        "Arus dolar riil dominan & positif (pembeli organik nyata, bebas wash-bot/whale dump)."
                         if real_money_ok
                         else f"DITOLAK (Real Money Guard): {'; '.join(rm_reasons)}."
                     ),
                 )
             )
 
-    # 11. v6.3 JALUR 4 (FRESH_GRAD_IGNITION) — 6-Factor Anti-Dump Shield (Faktor 1, 2, 3, 5, 6; Faktor 4 di Layer 2B 1m OHLCV)
-    if require_fresh_grad:
+            # 10b. v8.0 DIAMOND-HANDS HOLDER RETENTION GUARD (Cek Benar-Benar Holder Tidak Cepat Buang Barang — Semua MC termasuk >= $45K!)
+            retention_reasons: list[str] = []
+            # (a) 5m Holder Exodus: VETO jika jumlah holder sedang menyusut sekarang (< -0.3%) meski 1h masih positif!
+            if holder_chg_5m_all is not None and holder_chg_5m_all < -0.3:
+                retention_reasons.append(
+                    f"Holder aktif kabur 5m terakhir (HolderΔ5m {holder_chg_5m_all:+.2f}% < -0.3%)"
+                )
+            # (b) 1h Holder Exodus: VETO jika basis holder tergerus dalam 1 jam terakhir
+            max_1h_holder_drop = -2.5 if (require_veteran_swing or require_mega_hype) else -1.5
+            if holder_chg_1h_all is not None and holder_chg_1h_all < max_1h_holder_drop:
+                retention_reasons.append(
+                    f"Eksodus holder 1h (HolderΔ1h {holder_chg_1h_all:+.1f}% < {max_1h_holder_drop:.1f}%)"
+                )
+            # (c) Early-Holder / Whale Clip-Dumping into Small Retail (Avg Sell Ticket >> Avg Buy Ticket!)
+            eff_buyers_5m = num_buyers_5m_jup if (num_buyers_5m_jup is not None and num_buyers_5m_jup > 0) else pair.buys_m5
+            eff_sellers_5m = num_sellers_5m_jup if (num_sellers_5m_jup is not None and num_sellers_5m_jup > 0) else pair.sells_m5
+            if (
+                eff_buyers_5m >= 8
+                and eff_sellers_5m >= 8
+                and buy_vol_5m_all >= 1_500.0
+                and sell_vol_5m_all >= 1_500.0
+            ):
+                avg_buy_clip = buy_vol_5m_all / max(1, eff_buyers_5m)
+                avg_sell_clip = sell_vol_5m_all / max(1, eff_sellers_5m)
+                if avg_buy_clip > 0:
+                    sell_to_buy_ticket_ratio_5m_val = round(avg_sell_clip / avg_buy_clip, 2)
+                    if sell_to_buy_ticket_ratio_5m_val >= 1.40 and (buy_vol_share_5m_val or 0.0) < 60.0:
+                        retention_reasons.append(
+                            f"Holder besar/awal buang barang ke ritel (ukuran jual rata-rata ${avg_sell_clip:,.0f} = {sell_to_buy_ticket_ratio_5m_val:.2f}x ukuran beli ${avg_buy_clip:,.0f})"
+                        )
+            # (d) Quick-Flipper / Paper-Hand Churn Guard: trader yang net-hold terlalu kecil (< 8% dari total trader aktif 5m)
+            if num_traders_5m_val is not None and num_traders_5m_val >= 20 and num_net_buyers_5m_val is not None:
+                net_retention_pct = (num_net_buyers_5m_val / max(1, num_traders_5m_val)) * 100.0
+                min_net_buyers_abs = 3 if pair.market_cap < 100_000.0 else 4
+                if num_net_buyers_5m_val < min_net_buyers_abs or net_retention_pct < 8.0:
+                    retention_reasons.append(
+                        f"Quick-Flipper Churn (hanya {num_net_buyers_5m_val}/{num_traders_5m_val} = {net_retention_pct:.1f}% trader yang net-hold — mayoritas cepat jual balik)"
+                    )
+            # (e) Unique Sellers Almost Matching / Exceeding Unique Buyers in 5m
+            if (
+                num_buyers_5m_jup is not None
+                and num_sellers_5m_jup is not None
+                and num_buyers_5m_jup >= 10
+                and num_sellers_5m_jup >= num_buyers_5m_jup * 0.92
+            ):
+                retention_reasons.append(
+                    f"Penjual unik mendekati/melebihi pembeli ({num_sellers_5m_jup} seller vs {num_buyers_5m_jup} buyer di 5m — holder cepat take-profit)"
+                )
+            # (f) Multi-Hour 6h Dollar Distribution (khusus >= $45K usia >= 3 jam)
+            if (
+                pair.market_cap >= 45_000.0
+                and age_min >= 180.0
+                and tot_vol_6h_all >= 10_000.0
+                and buy_vol_share_6h_val is not None
+                and buy_vol_share_6h_val < 49.0
+            ):
+                retention_reasons.append(
+                    f"Distribusi dolar 6h berkelanjutan (BuyVol6h hanya {buy_vol_share_6h_val:.1f}% < 49% — holder lama konsisten jual)"
+                )
+
+            holder_retention_ok = len(retention_reasons) == 0
+            ret_actual_parts: list[str] = []
+            if holder_change_5m_val is not None:
+                ret_actual_parts.append(f"HΔ5m {holder_change_5m_val:+.2f}%")
+            if holder_change_1h_val is not None:
+                ret_actual_parts.append(f"HΔ1h {holder_change_1h_val:+.1f}%")
+            if sell_to_buy_ticket_ratio_5m_val is not None:
+                ret_actual_parts.append(f"Sell/BuyClip {sell_to_buy_ticket_ratio_5m_val:.2f}x")
+            if num_net_buyers_5m_val is not None and num_traders_5m_val is not None and num_traders_5m_val > 0:
+                ret_actual_parts.append(f"Retensi {num_net_buyers_5m_val / num_traders_5m_val * 100.0:.0f}%")
+            checks.append(
+                GateCheck(
+                    id="holder_retention_diamond_hands",
+                    layer="SECURITY",
+                    label="[v8.0] Retensi Holder Diamond-Hands (Anti Cepat Buang Barang)",
+                    passed=holder_retention_ok,
+                    severity="PASS" if holder_retention_ok else "VETO",
+                    actual=" · ".join(ret_actual_parts) if ret_actual_parts else "Retensi Sehat",
+                    threshold="HΔ5m >= -0.3%, HΔ1h >= -1.5%, Sell/BuyClip < 1.40x, NetHold >= 8% trader",
+                    detail=(
+                        "Holder terbukti menahan barang (tidak ada eksodus 5m/1h, bebas quick-flipper churn & bebas whale clip-dumping)."
+                        if holder_retention_ok
+                        else f"DITOLAK (Holder Cepat Buang Barang): {'; '.join(retention_reasons)}."
+                    ),
+                )
+            )
+
+    # 11. v8.0 UNIVERSAL ANTI-SYNDICATE SHIELD (Aktif untuk JALUR 4 DAN SEMUA Koin < $250K: Jalur 3 + Jalur 1!)
+    if apply_universal_syndicate_shield:
         # --- FAKTOR 1: Anti-Jito-Bundle & Insider Cluster ---
         insider_networks = rugcheck_report.get("insiderNetworks") or []
         insider_networks_count = len(insider_networks) if isinstance(insider_networks, list) else 0
@@ -1272,14 +1428,14 @@ def evaluate_security(
             if isinstance(jup_audit, dict) and isinstance(jup_audit.get("botHoldersPercentage"), (int, float))
             else None
         )
-        bot_holders_bad = bot_holders_pct is not None and bot_holders_pct > 25.0
-        # v6.4 Precision: Hindari false-veto pada jaringan transfer organik kecil < 6% (mis. $BCAT 3.8%, $CHESHIRE 4.4%),
-        # namun tetap VETO keras jika multi-network >= 6%, graph insider > 8%, total > 15%, atau ada dompet kembar Jito!
+        max_bot_holders_allowed = 20.0
+        max_bundle_insider_allowed = 12.0
+        bot_holders_bad = bot_holders_pct is not None and bot_holders_pct > max_bot_holders_allowed
         graph_cluster_bad = graph_insiders > 0 and (
             bundle_insider_pct > 8.0 or (insider_networks_count >= 2 and bundle_insider_pct >= 6.0)
         )
         bundle_ok = (
-            bundle_insider_pct <= 15.0
+            bundle_insider_pct <= max_bundle_insider_allowed
             and (not graph_cluster_bad)
             and (not twin_bundle_detected)
             and (not bot_holders_bad)
@@ -1288,14 +1444,14 @@ def evaluate_security(
             GateCheck(
                 id="fresh_grad_bundle_guard",
                 layer="SECURITY",
-                label="[Faktor 1] Anti-Jito-Bundle & Insider Cluster",
+                label="[Faktor 1 · Universal <$250K] Anti-Jito-Bundle & Insider Cluster",
                 passed=bundle_ok,
                 severity="PASS" if bundle_ok else "VETO",
                 actual=(
                     f"Bundle/Insider {bundle_insider_pct:.1f}% · Twin {max_twin_bundle_count}W"
                     + (f" · Bot {bot_holders_pct:.0f}%" if bot_holders_pct is not None else "")
                 ),
-                threshold="Bundle/Insider <= 15%, < 3 dompet kembar Jito, Bot <= 25%",
+                threshold=f"Bundle/Insider <= {max_bundle_insider_allowed:.0f}%, < 3 dompet kembar Jito, Bot <= {max_bot_holders_allowed:.0f}%",
                 detail=(
                     f"Bebas kluster Jito bundler/insider berat ({bundle_insider_pct:.1f}%)."
                     if bundle_ok
@@ -1303,7 +1459,7 @@ def evaluate_security(
                         f"DITOLAK (Faktor 1): Kluster split-wallet Jito bundler terdeteksi ({max_twin_bundle_count} dompet identik = {max_twin_bundle_total:.1f}% suplai)."
                         if twin_bundle_detected
                         else (
-                            f"DITOLAK (Faktor 1): Bot holders terlalu tinggi ({bot_holders_pct:.1f}% > 25%)."
+                            f"DITOLAK (Faktor 1): Bot holders terlalu tinggi ({bot_holders_pct:.1f}% > {max_bot_holders_allowed:.0f}%)."
                             if bot_holders_bad
                             else f"DITOLAK (Faktor 1): Jito Bundle / Insider Cluster aktif ({bundle_insider_pct:.1f}% suplai, {insider_networks_count} jaringan insider)."
                         )
@@ -1312,7 +1468,7 @@ def evaluate_security(
             )
         )
 
-        # --- FAKTOR 2: Rekam Jejak Wallet Dev (Anti Serial Farmer via Jupiter Token v2) ---
+        # --- FAKTOR 2: Rekam Jejak Wallet Dev (Anti Serial Farmer via Jupiter Token v2 — Universal < $250K!) ---
         if isinstance(jup_audit, dict) and jup_audit:
             if isinstance(jup_audit.get("devMints"), (int, float)):
                 dev_mints_val = int(jup_audit["devMints"])
@@ -1324,7 +1480,10 @@ def evaluate_security(
                 if (dev_mints_val is not None and dev_mints_val > 0 and dev_migrations_val is not None)
                 else 1.0
             )
-            is_serial_farmer = (
+            # Pada koin intraday (< 20 jam) atau Fresh-Grad, dev serial farmer WAJIB veto;
+            # pada koin CTO harian (>= 20 jam & >= 600H seperti $NOVA Hari ke-4), dev awal sudah lama keluar (tetap veto jika isSus!).
+            enforce_dev_farmer = require_fresh_grad or (not is_daily_token) or (total_holders < 600)
+            is_serial_farmer = enforce_dev_farmer and (
                 (dev_mints_val is not None and dev_mints_val >= 15)
                 or (
                     dev_mints_val is not None
@@ -1337,7 +1496,7 @@ def evaluate_security(
                 GateCheck(
                     id="fresh_grad_dev_reputation",
                     layer="SECURITY",
-                    label="[Faktor 2] Rekam Jejak Dev (Anti Serial Farmer)",
+                    label="[Faktor 2 · Universal <$250K] Rekam Jejak Dev (Anti Serial Farmer)",
                     passed=dev_rep_ok,
                     severity="PASS" if dev_rep_ok else "VETO",
                     actual=(
@@ -1358,8 +1517,8 @@ def evaluate_security(
                 )
             )
 
-        # --- FAKTOR 3: Pembeli Unik Bersih vs Volume Bot (Jupiter Token v2 stats5m + organicScore) ---
-        if isinstance(jup_token, dict) and jup_token:
+        # --- FAKTOR 3: Pembeli Unik Bersih vs Volume Bot (khusus Jalur 4 Fresh-Grad) ---
+        if require_fresh_grad and isinstance(jup_token, dict) and jup_token:
             raw_org = jup_token.get("organicScore")
             if isinstance(raw_org, (int, float)):
                 organic_score_val = round(float(raw_org), 1)
@@ -1427,7 +1586,7 @@ def evaluate_security(
                 )
             )
 
-        # --- FAKTOR 5: Kualitas Dompet Pembeli (Anti Fresh-Wallet Sybil/Burner Cluster via Solana RPC) ---
+        # --- FAKTOR 5: Kualitas Dompet Pembeli (Anti Fresh-Wallet Sybil/Burner Cluster via Solana RPC — Universal < $250K!) ---
         if holder_sol_balances is not None and len(holder_sol_balances) >= 4:
             n_bal = len(holder_sol_balances)
             dust_wallets = sum(1 for b in holder_sol_balances if b < 0.15)
@@ -1450,7 +1609,7 @@ def evaluate_security(
                 GateCheck(
                     id="fresh_grad_wallet_quality",
                     layer="SECURITY",
-                    label="[Faktor 5] Kualitas Dompet Pembeli (Anti Burner/Sybil RPC)",
+                    label="[Faktor 5 · Universal <$250K] Kualitas Dompet Pembeli (Anti Burner/Sybil RPC)",
                     passed=wallet_quality_ok,
                     severity="PASS" if wallet_quality_ok else "VETO",
                     actual=f"Dompet Sehat {healthy_wallets}/{n_bal} (>=0.25 SOL) · Burner <0.15 SOL: {fresh_wallet_cluster_pct_val:.0f}%",
@@ -1463,32 +1622,33 @@ def evaluate_security(
                 )
             )
 
-        # --- FAKTOR 6: Identitas Sosial & Profil Aktif (Anti Koin Kosongan Hit-and-Run) ---
-        checks.append(
-            GateCheck(
-                id="fresh_grad_social_dna",
-                layer="SECURITY",
-                label="[Faktor 6] Identitas Sosial & Profil Aktif (Anti Koin Kosongan)",
-                passed=social_dna_verified,
-                severity="PASS" if social_dna_verified else "VETO",
-                actual=(
-                    f"Aktif ({pair.social_count} sosial" + (", Web" if pair.has_website else "") + (", JupMeta" if jup_has_socials else "") + ")"
-                    if social_dna_verified
-                    else "KOSONG (0 Sosial & 0 Website)"
-                ),
-                threshold="Wajib memiliki minimal 1 tautan Sosial (X/TG) atau Website aktif",
-                detail=(
-                    "Identitas komunitas/sosial terverifikasi (bukan koin kosongan sekali buang)."
-                    if social_dna_verified
-                    else "DITOLAK (Faktor 6): Koin kosongan tanpa X/Telegram/Website — rasio dump pasca-migrasi sangat tinggi."
-                ),
+        # --- FAKTOR 6: Identitas Sosial & Profil Aktif (Wajib untuk Jalur 4 & Jalur 3 Micro-Scalp!) ---
+        if require_fresh_grad or require_micro_scalp:
+            checks.append(
+                GateCheck(
+                    id="fresh_grad_social_dna",
+                    layer="SECURITY",
+                    label="[Faktor 6] Identitas Sosial & Profil Aktif (Anti Koin Kosongan)",
+                    passed=social_dna_verified,
+                    severity="PASS" if social_dna_verified else "VETO",
+                    actual=(
+                        f"Aktif ({pair.social_count} sosial" + (", Web" if pair.has_website else "") + (", JupMeta" if jup_has_socials else "") + ")"
+                        if social_dna_verified
+                        else "KOSONG (0 Sosial & 0 Website)"
+                    ),
+                    threshold="Wajib memiliki minimal 1 tautan Sosial (X/TG) atau Website aktif",
+                    detail=(
+                        "Identitas komunitas/sosial terverifikasi (bukan koin kosongan sekali buang)."
+                        if social_dna_verified
+                        else "DITOLAK (Faktor 6): Koin kosongan tanpa X/Telegram/Website — rasio dump pasca-migrasi sangat tinggi."
+                    ),
+                )
             )
-        )
-        fresh_grad_6factor_passed = all(
-            c.passed
-            for c in checks
-            if c.id.startswith("fresh_grad_")
-        )
+
+        syndicate_checks = [c for c in checks if c.id.startswith("fresh_grad_")]
+        syndicate_shield_verified = bool(syndicate_checks) and all(c.passed for c in syndicate_checks)
+        if require_fresh_grad:
+            fresh_grad_6factor_passed = syndicate_shield_verified
 
     all_passed = all(c.passed for c in checks)
     return SecurityResult(
@@ -1522,4 +1682,7 @@ def evaluate_security(
         net_dollar_inflow_5m_usd=net_dollar_inflow_5m_val,
         buy_vol_share_5m_pct=buy_vol_share_5m_val,
         holder_change_1h_pct=holder_change_1h_val,
+        holder_change_5m_pct=holder_change_5m_val,
+        sell_to_buy_ticket_ratio_5m=sell_to_buy_ticket_ratio_5m_val,
+        syndicate_shield_verified=syndicate_shield_verified,
     )

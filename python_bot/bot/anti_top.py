@@ -162,27 +162,26 @@ def evaluate_anti_top(
     is_corridor_e = corridor is not None and corridor.corridor_id == "CORRIDOR_E_VETERAN_SWING"
     is_bonding_curve_dex = pair.dex_id.strip().lower() in BONDING_CURVE_DEX_IDS_L2
 
-    # Jalur 4 — Fresh-Grad Ignition v6.1 ($20K–$42K spot, proj <= $47.5K, usia 1–9m pasca-migrasi DEX → TP $70K):
-    # Disjoint 100% dari Jalur 3 (usia >= 10m). Dikalibrasi dari 3 runner riil ($Jiew, $BEAT, $TWO):
-    # - LP awal PumpSwap di $21K–$29K alami berada di $7.2K–$8.5K (28–35% MC >= 22%)
-    # - 5m [+1.5%..+135%] & 1h [-15%..+185%] karena bounce pasca-dip migrasi di MC <= $42K secara alami mencetak 5m +40%..+133%
+    # Jalur 4 — Fresh-Grad Ignition v8.0 ($20K–$42K spot, proj <= $47.5K, usia 3–9m pasca-migrasi DEX → TP $70K):
+    # Dipertahankan dgn disiplin Anti-Dump ketat: lewat 3m agar Jito sniper flush dulu, LP >= $8.5K, Vol5m >= $18K,
+    # tx5m >= 75, tiket >= $32, Buy5m >= 58%, dan DILARANG kejar spike vertikal (5m <= +45%, 1h <= +120%)!
     vol_m5_turnover_ratio = (pair.vol_m5 / spot_mc) if spot_mc > 0 else 0.0
     in_fresh_grad_mc_band = 20_000.0 <= spot_mc <= 42_000.0 and projected_entry_mc <= 47_500.0
     is_fresh_grad_ignition = (
         in_fresh_grad_mc_band
         and (not is_bonding_curve_dex)
-        and (1.0 <= age_minutes < cfg.min_pair_age_minutes)
-        and liq_usd >= 7_200.0
+        and (3.0 <= age_minutes < cfg.min_pair_age_minutes)
+        and liq_usd >= 8_500.0
         and liq_mc_ratio_pct >= 22.0
-        and pair.vol_m5 >= 15_000.0
-        and pair.vol_h1 >= 15_000.0
+        and pair.vol_m5 >= 18_000.0
+        and pair.vol_h1 >= 18_000.0
         and vol_m5_turnover_ratio >= 0.45
-        and tx_5m >= 60
-        and avg_ticket_5m >= 28.0
-        and buy_ratio_5m >= 56.0
-        and buy_ratio_1h >= 54.0
-        and 1.5 <= p_m5 <= 135.0
-        and -15.0 <= p_h1 <= 185.0
+        and tx_5m >= 75
+        and avg_ticket_5m >= 32.0
+        and buy_ratio_5m >= 58.0
+        and buy_ratio_1h >= 55.0
+        and 1.5 <= p_m5 <= 45.0
+        and -10.0 <= p_h1 <= 120.0
         and (not pair.is_boosted)
     )
     if is_fresh_grad_ignition:
@@ -191,14 +190,15 @@ def evaluate_anti_top(
         is_corridor_d = False
         is_corridor_e = False
 
-    # Jalur 3 — Micro-Scalp Post-Migration ($20K–$42K, usia >= 10m → TP $70K):
-    # WAJIB sudah lulus migrasi ke DEX (bukan bonding curve mentah), LP >= $8.5K & >= 22% MC, dan non-boosted!
+    # Jalur 3 — Micro-Scalp Post-Migration v8.0 ($20K–$42K, usia >= 10m → TP $70K):
+    # WAJIB sudah lulus DEX, LP proporsional >= max($9K, 25% MC) & >= 22% MC, dan non-boosted!
+    micro_scalp_min_lp = max(9_000.0, spot_mc * 0.25)
     is_micro_scalp = (
         is_corridor_m
         and (not is_fresh_grad_ignition)
         and (not is_bonding_curve_dex)
         and (age_minutes >= cfg.min_pair_age_minutes)
-        and liq_usd >= 8_500.0
+        and liq_usd >= micro_scalp_min_lp
         and liq_mc_ratio_pct >= 22.0
     )
     is_any_micro = is_micro_scalp or is_fresh_grad_ignition
@@ -207,7 +207,7 @@ def evaluate_anti_top(
         and (not is_bonding_curve_dex)
         and (not is_fresh_grad_ignition)
         and (age_minutes < cfg.min_pair_age_minutes)
-        and liq_usd >= 7_200.0
+        and liq_usd >= 8_500.0
         and liq_mc_ratio_pct >= 22.0
     )
 
@@ -311,9 +311,8 @@ def evaluate_anti_top(
             corridor.label if corridor else classify_red_zone_label(projected_entry_mc, age_minutes=age_minutes)
         )
 
-    # v7.0 Post-Dip Reclaim ($SOLCAT & $DAUNTLESS pattern: lulus -> dump ke $8K–$14K -> tidur 30m–6j -> reclaim $20K–$78K):
-    # Menghentikan false-veto "1h +150%..+380%" pada koin yang baru bangkit dari dip pasca-lulus, sambil tetap wajib
-    # non-boosted, komunitas terverifikasi, LP tebal, akselerasi volume >= 1.35x, tiket >= $30/tx, & Real Money Guard di L1!
+    # v8.0 Post-Dip Reclaim ($20K–$78K): tutup celah tipis $2.5K/10 tx, tetap tangkap real winner ($SOLCAT/$DAUNTLESS)!
+    # Wajib Vol5m >= $4.5K, Vol1h >= $24K, tx5m >= 30, tiket >= $32, 5m [+1.5%..+38%], 1h [+15%..+290%], LP >= $10K!
     is_post_dip_reclaim = (
         (not is_mega_hype_conviction)
         and (not is_veteran_swing)
@@ -323,22 +322,22 @@ def evaluate_anti_top(
         and 20_000.0 <= spot_mc <= 78_000.0
         and (not pair.is_boosted)
         and (pair.has_socials or pair.has_website)
-        and liq_usd >= 9_000.0
+        and liq_usd >= 10_000.0
         and liq_mc_ratio_pct >= 20.0
-        and 1.5 <= p_m5 <= 45.0
-        and 15.0 <= p_h1 <= 380.0
-        and p_h6 <= 420.0
-        and p_h24 <= 500.0
-        and pair.vol_m5 >= 2_500.0
-        and vol_m5_accel_ratio >= 1.35
-        and pair.vol_h1 >= 15_000.0
-        and turnover_h1_ratio >= 0.35
-        and buy_ratio_5m >= 56.0
-        and buy_ratio_1h >= 54.0
-        and (age_minutes < 360.0 or buy_ratio_6h >= 50.0)
-        and avg_ticket_5m >= 30.0
-        and (tx_1h == 0 or avg_ticket_1h >= 24.0)
-        and tx_5m >= 10
+        and 1.5 <= p_m5 <= 38.0
+        and 15.0 <= p_h1 <= 290.0
+        and p_h6 <= 340.0
+        and p_h24 <= 420.0
+        and pair.vol_m5 >= 4_500.0
+        and vol_m5_accel_ratio >= 1.25
+        and pair.vol_h1 >= 24_000.0
+        and turnover_h1_ratio >= 0.40
+        and buy_ratio_5m >= 57.0
+        and buy_ratio_1h >= 55.0
+        and (age_minutes < 360.0 or buy_ratio_6h >= 51.0)
+        and avg_ticket_5m >= 32.0
+        and (tx_1h == 0 or avg_ticket_1h >= 26.0)
+        and tx_5m >= 30
     )
 
     # v7.0 High-Velocity Base Consolidation ($HAMX pattern: lulus $23K -> base padat 4–25m di $75K–$155K sebelum meledak $1M+):
@@ -586,24 +585,28 @@ def evaluate_anti_top(
             28.0
             if is_veteran_swing
             else (
-                185.0
+                120.0
                 if is_fresh_grad_ignition
                 else (
                     480.0
                     if is_high_vel_base
                     else (
-                        380.0
+                        260.0
                         if is_post_dip_reclaim
                         else (
                             135.0
                             if is_second_wave_grind
                             else (
-                                140.0
+                                110.0
                                 if is_micro_scalp
                                 else (
-                                    cfg.max_h1_change_pct
-                                    if is_proven_runner
-                                    else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                                    210.0
+                                    if is_daily_sleeper_wakeup
+                                    else (
+                                        cfg.max_h1_change_pct
+                                        if is_proven_runner
+                                        else (165.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                                    )
                                 )
                             )
                         )
@@ -619,18 +622,18 @@ def evaluate_anti_top(
             12.0
             if is_veteran_swing
             else (
-                135.0
+                45.0
                 if is_fresh_grad_ignition
                 else (
-                    45.0
+                    38.0
                     if is_post_dip_reclaim
                     else (
-                        28.0
+                        20.0
                         if is_second_wave_grind
                         else (
                             22.0
                             if is_high_vel_base
-                            else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+                            else (16.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
                         )
                     )
                 )
@@ -755,9 +758,9 @@ def evaluate_anti_top(
             80_000.0
             if is_veteran_swing
             else (
-                7_200.0
+                8_500.0
                 if is_fresh_grad_ignition
-                else (8_500.0 if is_micro_scalp else (40_000.0 if is_corridor_d else cfg.min_liquidity_usd))
+                else (micro_scalp_min_lp if is_micro_scalp else (40_000.0 if is_corridor_d else cfg.min_liquidity_usd))
             )
         )
     )
@@ -795,9 +798,13 @@ def evaluate_anti_top(
 
     # 6. LIVE DEMAND VELOCITY (v6.4 Penta-Track + Early Long-Breath Organic Climber $20K–$92K)
     is_aged_wakeup = (not is_mega_hype_conviction) and (not is_veteran_swing) and (not is_any_micro) and age_minutes >= 720.0 and has_volume_wakeup
-    # v6.4 Early Long-Breath ("Nafas Panjang Masuk di Awal" $20K–$92K sebelum kenaikan tinggi, mis. $BCAT & $EPEP awal):
-    # Wajib 100% non-boosted, komunitas/sosmed terverifikasi, LP tebal (>= $9K & >= 22% MC), candle awal tenang (belum parabolik),
-    # volume 5m aktif berakselerasi (>= 1.25x), dominasi buyer kuat (>= 56% 5m & >= 55% 1h), dan tiket riil (>= $30/tx anti wash-bot).
+    # v8.0 Early Long-Breath ("Nafas Panjang Masuk di Awal" $20K–$92K): tutup celah tipis $2.5K/10 tx!
+    # Wajib LP >= $9.5K (>=22% MC), tx5m >= 30, Vol5m >= $2.8K (jika sangat padat >=55tx & LP>=30% MC) / $3.5K (>=45tx) / $5.5K (<45tx), tiket >= $32!
+    early_lb_req_vol5m = (
+        2_800.0
+        if (tx_5m >= 55 and liq_mc_ratio_pct >= 30.0)
+        else (3_500.0 if tx_5m >= 45 else 5_500.0)
+    )
     is_early_long_breath = (
         (not is_mega_hype_conviction)
         and (not is_veteran_swing)
@@ -807,22 +814,22 @@ def evaluate_anti_top(
         and 20_000.0 <= spot_mc <= 92_000.0
         and (not pair.is_boosted)
         and (pair.has_socials or pair.has_website)
-        and liq_usd >= 9_000.0
+        and liq_usd >= 9_500.0
         and liq_mc_ratio_pct >= 22.0
-        and 1.5 <= p_m5 <= 18.0
+        and 1.5 <= p_m5 <= 15.0
         and 2.0 <= p_h1 <= 65.0
         and p_h6 <= 120.0
         and p_h24 <= 250.0
-        and pair.vol_m5 >= 2_500.0
+        and pair.vol_m5 >= early_lb_req_vol5m
         and vol_m5_accel_ratio >= 1.25
-        and pair.vol_h1 >= (15_000.0 if is_micro_scalp else 22_000.0)
-        and turnover_h1_ratio >= (0.40 if is_micro_scalp else 0.35)
-        and buy_ratio_5m >= 56.0
+        and pair.vol_h1 >= (16_000.0 if is_micro_scalp else 20_000.0)
+        and turnover_h1_ratio >= (0.50 if is_micro_scalp else 0.35)
+        and buy_ratio_5m >= 57.0
         and buy_ratio_1h >= 55.0
-        and (age_minutes < 360.0 or buy_ratio_6h >= 50.0)
-        and avg_ticket_5m >= 30.0
-        and (tx_1h == 0 or avg_ticket_1h >= 24.0)
-        and tx_5m >= 10
+        and (age_minutes < 360.0 or buy_ratio_6h >= 51.0)
+        and avg_ticket_5m >= 32.0
+        and (tx_1h == 0 or avg_ticket_1h >= 26.0)
+        and tx_5m >= 30
     )
     is_steady_organic_climber = (
         (not is_mega_hype_conviction)
@@ -832,12 +839,12 @@ def evaluate_anti_top(
         and (not is_early_long_breath)
         and age_minutes >= 45.0
         and spot_mc <= 145_000.0
-        and pair.vol_m5 >= 4_500.0
+        and pair.vol_m5 >= 6_500.0
         and pair.vol_h1 >= 45_000.0
         and turnover_h1_ratio >= 0.70
         and buy_ratio_1h >= 54.0
-        and buy_ratio_5m >= 50.0
-        and avg_ticket_5m >= 28.0
+        and buy_ratio_5m >= 52.0
+        and avg_ticket_5m >= 30.0
         and tx_1h >= 300
     )
     if is_mega_hype_conviction:
@@ -849,49 +856,49 @@ def evaluate_anti_top(
         req_vol_h1 = 18_000.0
         req_turnover_h1 = 0.004
     elif is_fresh_grad_ignition:
-        req_vol_m5 = 15_000.0
-        req_vol_h1 = 15_000.0
+        req_vol_m5 = 18_000.0
+        req_vol_h1 = 18_000.0
         req_turnover_h1 = 0.45
     elif is_post_dip_reclaim:
-        req_vol_m5 = 2_500.0
-        req_vol_h1 = 15_000.0
-        req_turnover_h1 = 0.35
+        req_vol_m5 = 4_500.0
+        req_vol_h1 = 24_000.0
+        req_turnover_h1 = 0.40
     elif is_second_wave_grind:
         req_vol_m5 = 4_500.0
         req_vol_h1 = 25_000.0
         req_turnover_h1 = 0.25
     elif is_micro_scalp and is_early_long_breath:
-        req_vol_m5 = 2_500.0
-        req_vol_h1 = 15_000.0
-        req_turnover_h1 = 0.40
+        req_vol_m5 = early_lb_req_vol5m
+        req_vol_h1 = 16_000.0
+        req_turnover_h1 = 0.50
     elif is_micro_scalp:
-        req_vol_m5 = 3_500.0
-        req_vol_h1 = 22_000.0
+        req_vol_m5 = 4_500.0 if spot_mc < 28_000.0 else 6_000.0
+        req_vol_h1 = 24_000.0 if spot_mc < 28_000.0 else 30_000.0
         req_turnover_h1 = 0.65
     elif is_aged_wakeup:
-        req_vol_m5 = 2_000.0
-        req_vol_h1 = 12_000.0
+        req_vol_m5 = 2_500.0
+        req_vol_h1 = 14_000.0
         req_turnover_h1 = 0.15
     elif is_early_long_breath:
-        req_vol_m5 = 2_500.0
-        req_vol_h1 = 22_000.0
+        req_vol_m5 = early_lb_req_vol5m
+        req_vol_h1 = 20_000.0
         req_turnover_h1 = 0.35
     elif is_steady_organic_climber:
-        req_vol_m5 = 4_500.0
+        req_vol_m5 = 6_500.0
         req_vol_h1 = 45_000.0
         req_turnover_h1 = 0.70
     elif age_minutes < 30.0 and spot_mc <= 150_000.0:
         # v5.1 Proportional Early Volume: koin muda 6–29m di MC $42K–$150K tidak perlu menunggu volume 1 jam penuh
         age_scale = max(0.40, min(1.0, age_minutes / 30.0))
         req_vol_m5 = cfg.min_vol_m5_usd
-        req_vol_h1 = max(22_000.0, round(cfg.min_vol_h1_usd * age_scale, 0))
-        req_turnover_h1 = max(0.35, round(cfg.min_turnover_h1_ratio * age_scale, 2))
+        req_vol_h1 = max(25_000.0, round(cfg.min_vol_h1_usd * age_scale, 0))
+        req_turnover_h1 = max(0.40, round(cfg.min_turnover_h1_ratio * age_scale, 2))
     else:
         req_vol_m5 = cfg.min_vol_m5_usd
         req_vol_h1 = cfg.min_vol_h1_usd
         req_turnover_h1 = cfg.min_turnover_h1_ratio
 
-    min_tx_5m_req = 40 if is_mega_hype_conviction else (60 if is_fresh_grad_ignition else (10 if is_micro_scalp else 8))
+    min_tx_5m_req = 40 if is_mega_hype_conviction else (75 if is_fresh_grad_ignition else (35 if is_micro_scalp else 12))
     vol_m5_ok = pair.vol_m5 >= req_vol_m5 and tx_5m >= min_tx_5m_req
     vol_h1_ok = (age_minutes < 10.0) or (
         pair.vol_h1 >= req_vol_h1 and turnover_h1_ratio >= req_turnover_h1
@@ -900,7 +907,7 @@ def evaluate_anti_top(
     effective_accel_min = 0.45 if (is_veteran_swing or is_mega_hype_conviction) else (1.15 if is_micro_scalp else cfg.min_vol_m5_accel_ratio)
     veteran_pullback_vol_ok = is_veteran_swing and pair.vol_m5 >= 5_000.0
     mega_hype_vol_ok = is_mega_hype_conviction and pair.vol_m5 >= 20_000.0
-    micro_scalp_vol_ok = is_micro_scalp and pair.vol_m5 >= 8_000.0
+    micro_scalp_vol_ok = is_micro_scalp and pair.vol_m5 >= 10_000.0
     vol_dying = (
         (age_minutes >= (15.0 if is_micro_scalp else 25.0))
         and (pair.vol_h1 > 0)
@@ -910,14 +917,14 @@ def evaluate_anti_top(
         and (not mega_hype_vol_ok)
         and (not micro_scalp_vol_ok)
     )
-    # v6.2 Anti-PvP-Bundler Ticket Floor ($60 J5 Mega-Hype | $35 Veteran | $28 J4 & Intraday | $25 J3 | $22 Daily)
+    # v8.0 Anti-PvP-Bundler Ticket Floor ($60 J5 Mega-Hype | $35 Veteran | $32 J4 | $30 J3 & Intraday | $22 Daily)
     min_ticket_5m_req = (
         60.0
         if is_mega_hype_conviction
         else (
             35.0
             if is_veteran_swing
-            else (28.0 if is_fresh_grad_ignition else (25.0 if is_micro_scalp else (22.0 if is_daily_coin else 28.0)))
+            else (32.0 if is_fresh_grad_ignition else (30.0 if is_micro_scalp else (22.0 if is_daily_coin else 30.0)))
         )
     )
     min_ticket_1h_req = (
@@ -926,7 +933,7 @@ def evaluate_anti_top(
         else (
             28.0
             if is_veteran_swing
-            else (24.0 if is_fresh_grad_ignition else (22.0 if is_micro_scalp else (20.0 if is_daily_coin else 24.0)))
+            else (26.0 if is_fresh_grad_ignition else (25.0 if is_micro_scalp else (20.0 if is_daily_coin else 25.0)))
         )
     )
     wash_bot_5m = tx_5m >= 12 and avg_ticket_5m < min_ticket_5m_req

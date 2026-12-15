@@ -287,7 +287,10 @@ async function fetchTopHolderSolBalances(owners: string[]): Promise<number[] | n
   return null;
 }
 
-async function evaluateFreshGrad1mStructureCheck(pairAddress: string): Promise<GateCheck | null> {
+async function evaluateMicro1mLiveStructureCheck(
+  pairAddress: string,
+  isFreshGrad: boolean
+): Promise<GateCheck | null> {
   if (!pairAddress) return null;
   const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(
     pairAddress
@@ -296,19 +299,35 @@ async function evaluateFreshGrad1mStructureCheck(pairAddress: string): Promise<G
     data?: { attributes?: { ohlcv_list?: number[][] } };
   }>(url, 3200);
   const rawList = payload?.data?.attributes?.ohlcv_list;
-  if (!Array.isArray(rawList) || rawList.length < 2) return null;
+  const candles = Array.isArray(rawList)
+    ? [...rawList]
+        .filter((c) => Array.isArray(c) && c.length >= 6)
+        .sort((a, b) => a[0] - b[0])
+    : [];
 
-  const candles = [...rawList]
-    .filter((c) => Array.isArray(c) && c.length >= 6)
-    .sort((a, b) => a[0] - b[0]);
-  if (candles.length < 2) return null;
+  if (candles.length < 3) {
+    return {
+      id: isFreshGrad ? 'fresh_grad_1m_reclaim' : 'micro_1m_live_momentum',
+      layer: 'ANTI_TOP',
+      label: '[v8.0] Verifikasi Candle 1-Menit Terakhir (Anti Beli Buta < $100K)',
+      passed: false,
+      severity: 'WAIT_DIP',
+      actual: `OHLCV 1m hanya ${candles.length} bar (< 3 bar)`,
+      threshold: 'Minimal 3 bar 1-menit aktif untuk verifikasi struktur < $100K',
+      detail:
+        'TUNGGU KONFIRMASI (v8.0): Data candle 1-menit belum tersedia/kurang dari 3 bar — dilarang entry buta di MC < $100K.',
+    };
+  }
 
   const last = candles[candles.length - 1];
+  const prev = candles[candles.length - 2];
   const [, open, high, low, close] = last;
   const range = high - low;
+  const rangePct = low > 0 ? (range / low) * 100 : 0;
   const upperWickPct = range > 0 ? ((high - Math.max(open, close)) / range) * 100 : 0;
   const floorLow = Math.min(...candles.map((c) => c[3]));
   const lastBodyPct = open > 0 ? ((close - open) / open) * 100 : 0;
+  const twoRed1m = close < open && prev[4] < prev[1];
 
   let vwapNum = 0;
   let vwapDen = 0;
@@ -322,34 +341,71 @@ async function evaluateFreshGrad1mStructureCheck(pairAddress: string): Promise<G
   const vwap1m = vwapDen > 0 ? vwapNum / vwapDen : close;
   const vwapDevPct = vwap1m > 0 ? ((close - vwap1m) / vwap1m) * 100 : 0;
   const greenVolSharePct = vwapDen > 0 ? (greenVol / vwapDen) * 100 : 50;
-  const prevLow = candles[candles.length - 2][3];
+  const prevLow = prev[3];
   const recent2Low = Math.min(low, prevLow);
-  const higherLow1m =
-    candles.length >= 3 ? recent2Low >= floorLow * 1.005 || low >= prevLow : low >= prevLow;
+  const higherLow1m = recent2Low >= floorLow * 1.005 || low >= prevLow;
 
-  const wickOk = upperWickPct <= 42;
-  const floorOk = floorLow <= 0 || close >= floorLow * 1.02;
-  const bodyOk = lastBodyPct >= -4.0;
-  const reclaimOk = vwapDevPct >= -2.0 || (higherLow1m && greenVolSharePct >= 50);
-  const passed = wickOk && floorOk && bodyOk && reclaimOk;
+  if (isFreshGrad) {
+    const wickOk = upperWickPct <= 35;
+    const vwapCeilingOk = vwapDevPct <= 10.0;
+    const floorOk = floorLow <= 0 || close >= floorLow * 1.02;
+    const bodyOk = lastBodyPct >= 0.0 && !twoRed1m;
+    const reclaimOk = vwapDevPct >= -2.0 || (higherLow1m && greenVolSharePct >= 52);
+    const passed = wickOk && vwapCeilingOk && floorOk && bodyOk && reclaimOk;
+
+    return {
+      id: 'fresh_grad_1m_reclaim',
+      layer: 'ANTI_TOP',
+      label: '[Faktor 4 · v8.0] Pola 1m Flush → Higher Low → Reclaim (VWAP <= +10%)',
+      passed,
+      severity: !floorOk || !bodyOk ? 'HARD_VETO' : 'WAIT_DIP',
+      actual: `Wick ${upperWickPct.toFixed(0)}% · Body ${lastBodyPct >= 0 ? '+' : ''}${lastBodyPct.toFixed(
+        1
+      )}% · 1m VWAP ${vwapDevPct >= 0 ? '+' : ''}${vwapDevPct.toFixed(1)}% · GreenVol ${greenVolSharePct.toFixed(0)}%`,
+      threshold: '>=3 bar 1m, Hijau (>=0%), Wick <= 35%, 1m VWAP [-2%..+10%]',
+      detail: passed
+        ? 'Candle 1-menit terkonfirmasi hijau bersih dekat VWAP dengan reclaim sehat.'
+        : !floorOk || !bodyOk
+        ? `DITOLAK (Faktor 4): Candle 1-menit merah/dump pasca-migrasi (Body ${lastBodyPct.toFixed(1)}%).`
+        : !wickOk
+        ? `TUNGGU DIP (Faktor 4): Sumbu atas 1-menit terlalu panjang (${upperWickPct.toFixed(0)}% > 35%).`
+        : !vwapCeilingOk
+        ? `TUNGGU DIP (Faktor 4 Anti-Chase): Harga sudah melambung ${vwapDevPct.toFixed(1)}% di atas VWAP 1m (> +10%).`
+        : `TUNGGU (Faktor 4): Belum reclaim 1m VWAP (${vwapDevPct.toFixed(1)}%) / Higher Low.`,
+    };
+  }
+
+  // Intraday < $100K Live 1-Minute Anti-Dump-Start & Anti-Chase Guard
+  const peak3m = Math.max(...candles.slice(-3).map((c) => c[2]));
+  const dd3mPct = peak3m > 0 ? Math.max(0, ((peak3m - close) / peak3m) * 100) : 0;
+  const wick1mReject = rangePct >= 2.5 && upperWickPct >= 38.0;
+  const dump1mStarted =
+    twoRed1m || lastBodyPct <= -3.5 || (dd3mPct >= 7.5 && close < open) || wick1mReject;
+  const recentVols = candles.slice(-5).map((c) => Math.max(0, c[5]));
+  const peakPrevVol = recentVols.length >= 4 ? Math.max(...recentVols.slice(0, -1)) : 0;
+  const vol1mDried = peakPrevVol > 0 && recentVols[recentVols.length - 1] < peakPrevVol * 0.25 && lastBodyPct < 2.0;
+  const vwap1mOverextended = vwapDevPct > 12.0;
+  const passed = !dump1mStarted && !vol1mDried && !vwap1mOverextended;
+
+  const reasons: string[] = [];
+  if (twoRed1m) reasons.push('2 candle 1m terakhir MERAH beruntun');
+  if (lastBodyPct <= -3.5) reasons.push(`candle 1m merah dalam (${lastBodyPct.toFixed(1)}%)`);
+  if (dd3mPct >= 7.5 && close < open) reasons.push(`turun -${dd3mPct.toFixed(1)}% dari puncak 3m`);
+  if (wick1mReject) reasons.push(`jarum penolakan 1m panjang (${upperWickPct.toFixed(0)}% >= 38%)`);
+  if (vol1mDried) reasons.push('volume 1m anjlok < 25% dari puncaknya');
+  if (vwap1mOverextended) reasons.push(`overextended +${vwapDevPct.toFixed(1)}% di atas VWAP 1m (> +12%)`);
 
   return {
-    id: 'fresh_grad_1m_reclaim',
+    id: 'micro_1m_live_momentum',
     layer: 'ANTI_TOP',
-    label: '[Faktor 4] Pola 1-Menit Flush → Higher Low → Reclaim',
+    label: '[v8.0] Guard Candle 1-Menit Live & Anti-Chase VWAP (< $100K)',
     passed,
-    severity: !wickOk || !floorOk || !bodyOk ? 'HARD_VETO' : 'WAIT_DIP',
-    actual: `Wick ${upperWickPct.toFixed(0)}% · Body ${lastBodyPct >= 0 ? '+' : ''}${lastBodyPct.toFixed(
-      1
-    )}% · 1m VWAP ${vwapDevPct >= 0 ? '+' : ''}${vwapDevPct.toFixed(1)}% · GreenVol ${greenVolSharePct.toFixed(0)}%`,
-    threshold: 'Wick <= 42%, Close >= +2% floor, Body >= -4%, Reclaim 1m VWAP / Higher Low',
+    severity: dump1mStarted ? 'HARD_VETO' : 'WAIT_DIP',
+    actual: `1m Body ${lastBodyPct >= 0 ? '+' : ''}${lastBodyPct.toFixed(1)}% · Wick ${upperWickPct.toFixed(0)}% · DD3m -${dd3mPct.toFixed(1)}% · 1m VWAP ${vwapDevPct >= 0 ? '+' : ''}${vwapDevPct.toFixed(1)}%`,
+    threshold: 'Bebas 2-red 1m, body > -3.5%, wick < 38%, 1m VWAP <= +12%, volume 1m aktif',
     detail: passed
-      ? 'Candle 1-menit terkonfirmasi mempertahankan lantai pasca-migrasi dengan reclaim sehat.'
-      : !wickOk
-      ? `DITOLAK (Faktor 4): Sumbu atas 1-menit terlalu panjang (${upperWickPct.toFixed(0)}% > 42% — sniper buang di pucuk).`
-      : !floorOk || !bodyOk
-      ? `DITOLAK (Faktor 4): Candle 1-menit jebol/merah dalam (Body ${lastBodyPct.toFixed(1)}%).`
-      : `TUNGGU (Faktor 4): Belum reclaim 1m VWAP (${vwapDevPct.toFixed(1)}%) / Higher Low.`,
+      ? `Candle 1-menit aktif & sehat dekat VWAP (${vwapDevPct >= 0 ? '+' : ''}${vwapDevPct.toFixed(1)}%).`
+      : `DITOLAK (v8.0 1m Dump Guard): ${reasons.join('; ')}.`,
   };
 }
 
@@ -444,33 +500,44 @@ export async function auditSinglePair(
   const minHolders = antiTop.corridor?.minHolders ?? 75;
 
   const isFreshGrad = Boolean(antiTop.metrics.isFreshGradIgnition);
+  const isUnder100kIntraday =
+    antiTop.metrics.spotMc > 0 &&
+    antiTop.metrics.spotMc < 100_000 &&
+    antiTop.metrics.ageMinutes < 20 * 60;
+  const isUnder250kIntraday =
+    antiTop.metrics.spotMc > 0 &&
+    antiTop.metrics.spotMc < 250_000 &&
+    !antiTop.metrics.isVeteranSwing &&
+    !antiTop.metrics.isMegaHypeConviction;
 
   // Run Layer 1 (RugCheck + Fail-Closed Fallback) + Layer 3 (Jupiter dual-size round-trip)
-  // + v7.0 Universal Real Money Guard (Jupiter Token v2 untuk SEMUA jalur) + J4 1m OHLCV in parallel
-  const [rugData, execution, jupTokenRaw, freshGrad1mCheck] = await Promise.all([
+  // + v8.0 Universal Real Money Guard + Mandatory 1m Live Dump Guard for ALL intraday < $100K
+  const [rugData, execution, jupTokenRaw, live1mCheck] = await Promise.all([
     fetchRugCheck(mint, pair),
     evaluateExecutionLayer(mint, cfg),
     fetchJupiterTokenV2Raw(mint),
-    isFreshGrad ? evaluateFreshGrad1mStructureCheck(pairAddress) : Promise.resolve(null),
+    isFreshGrad || isUnder100kIntraday
+      ? evaluateMicro1mLiveStructureCheck(pairAddress, isFreshGrad)
+      : Promise.resolve(null),
   ]);
 
   let holderSolBalances: number[] | null = null;
-  if (isFreshGrad && rugData) {
+  if ((isFreshGrad || isUnder250kIntraday) && rugData) {
     const pureOwners = extractTopPureHolderOwners(rugData, pair, 10);
     if (pureOwners.length >= 4) {
       holderSolBalances = await fetchTopHolderSolBalances(pureOwners);
     }
   }
 
-  if (freshGrad1mCheck) {
-    antiTop.checks.push(freshGrad1mCheck);
-    if (!freshGrad1mCheck.passed) {
+  if (live1mCheck) {
+    antiTop.checks.push(live1mCheck);
+    if (!live1mCheck.passed) {
       antiTop.passed = false;
-      if (freshGrad1mCheck.severity === 'HARD_VETO') {
-        antiTop.vetoReasons.push(freshGrad1mCheck.detail);
+      if (live1mCheck.severity === 'HARD_VETO') {
+        antiTop.vetoReasons.push(live1mCheck.detail);
       } else {
         antiTop.isPullbackWatch = true;
-        antiTop.waitReasons.push(freshGrad1mCheck.detail);
+        antiTop.waitReasons.push(live1mCheck.detail);
       }
     }
   }
@@ -484,7 +551,8 @@ export async function auditSinglePair(
     isFreshGrad,
     Boolean(antiTop.metrics.isMegaHypeConviction),
     jupTokenRaw,
-    holderSolBalances
+    holderSolBalances,
+    isUnder250kIntraday
   );
   const { verdict, verdictHeadline, totalScore, pillars, tradePlan } = computeScoreAndVerdict(
     security,
@@ -898,7 +966,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     const inMicroScalp =
       mc >= 19_500 &&
       mc <= 43_000 &&
-      liq >= 7_200 &&
+      liq >= 8_500 &&
       liq / Math.max(1, mc) >= 0.22 &&
       !BONDING_CURVE_DEX_IDS.has(dexLower);
     const inBasicRange = mc > 42_000 && mc <= 450_000 && liq >= 10_000;

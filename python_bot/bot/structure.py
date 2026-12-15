@@ -68,14 +68,17 @@ def _evaluate_intraday_ohlcv(
     anti_top: AntiTopResult,
     candles_5m: list[list[float]],
     cfg: BotConfig,
+    candles_1m: Optional[list[list[float]]] = None,
 ) -> StructureResult:
     checks: list[GateCheck] = []
 
     if len(candles_5m) < 4:
-        # v6.1 Fallback ketat: JANGAN pernah loloskan koin tanpa OHLCV jika 5m tidak hijau kuat & buyer dominan
-        min_fallback_m5 = 1.0 if anti_top.is_mega_hype_conviction else (1.5 if anti_top.is_fresh_grad_ignition else 2.0)
+        # v8.0 Anti-Dump < $100K: DILARANG keras meloloskan koin < $100K tanpa konfirmasi OHLCV nyata!
+        min_fallback_m5 = 1.0 if anti_top.is_mega_hype_conviction else 2.0
         safe_snapshot = (
-            anti_top.p_m5 >= min_fallback_m5
+            pair.market_cap >= 100_000.0
+            and (not anti_top.is_fresh_grad_ignition)
+            and anti_top.p_m5 >= min_fallback_m5
             and anti_top.buy_ratio_5m_pct >= (52.0 if anti_top.is_mega_hype_conviction else 54.0)
             and anti_top.buy_ratio_1h_pct >= (52.0 if anti_top.is_mega_hype_conviction else 53.0)
             and (
@@ -83,11 +86,6 @@ def _evaluate_intraday_ohlcv(
                     anti_top.is_mega_hype_conviction
                     and pair.vol_m5 >= 20_000.0
                     and pair.vol_h1 >= 200_000.0
-                )
-                or (
-                    anti_top.is_fresh_grad_ignition
-                    and anti_top.buy_ratio_5m_pct >= 56.0
-                    and pair.vol_m5 >= 15_000.0
                 )
                 or (anti_top.is_hyper_viral_fasttrack and pair.vol_m5 >= 35_000.0)
                 or (
@@ -140,13 +138,24 @@ def _evaluate_intraday_ohlcv(
         else 0.0
     )
 
-    # Hitung 5m Intraday VWAP (12 candle terakhir = cost basis rata-rata pembeli aktif!)
+    # Hitung 5m Intraday VWAP (12 candle terakhir = cost basis 60m) & Local 15m VWAP (3 candle terakhir = anti-chase spike)
     vwap_slice = candles_5m[-12:]
     vwap_vols = effective_vols[-12:]
     vwap_num = sum(((c[2] + c[3] + c[4]) / 3.0) * v for c, v in zip(vwap_slice, vwap_vols))
     vwap_den = sum(vwap_vols)
     vwap_price = (vwap_num / vwap_den) if vwap_den > 0 else current_close
     vwap_dev_pct = ((current_close - vwap_price) / vwap_price * 100.0) if vwap_price > 0 else 0.0
+
+    r3_slice = candles_5m[-3:]
+    r3_vols = effective_vols[-3:]
+    r3_num = sum(((c[2] + c[3] + c[4]) / 3.0) * v for c, v in zip(r3_slice, r3_vols))
+    r3_den = sum(r3_vols)
+    recent3_vwap_price = (r3_num / r3_den) if r3_den > 0 else current_close
+    recent3_vwap_dev_pct = (
+        ((current_close - recent3_vwap_price) / recent3_vwap_price * 100.0)
+        if recent3_vwap_price > 0
+        else 0.0
+    )
 
     # Pre-hitung Support, Higher-Low & GreenVol 4-bar / 6-bar
     prior_slice = candles_5m[-7:-1] if len(candles_5m) >= 7 else candles_5m[:-1]
@@ -558,6 +567,153 @@ def _evaluate_intraday_ohlcv(
             ),
         )
     )
+
+    # 4b. v8.0 ANTI-CHASE LOCAL VWAP CEILING (Dilarang kejar spike vertikal jauh di atas basis modal 15m / stalling tinggi di atas 60m VWAP!)
+    is_multipool_clean_revival = (
+        is_small_mc_revival_base
+        and pair.pool_count >= 2
+        and pair.vol_m5 >= 10_000.0
+        and latest_c >= latest_o
+        and latest_upper_wick_pct < 25.0
+        and green_vol_last4_pct >= 75.0
+        and higher_low_intact
+        and (not support_broken)
+    )
+    is_mega_viral_exempt = (
+        anti_top.is_mega_hype_conviction
+        or anti_top.is_high_vel_base
+        or is_multipool_clean_revival
+        or (anti_top.is_viral_velocity and pair.vol_m5 >= 45_000.0 and pair.pool_count >= 2)
+    )
+    # Kecualikan peluncuran awal (< 30m) yang super bersih (candle hijau murni wick < 25%, GreenVol4 >= 75%, Vol5m >= $9K & Buy5m >= 55% — seperti Kibo/VAULT/Early7m)
+    is_clean_early_ignition = (
+        anti_top.age_minutes <= 30.0
+        and pair.vol_m5 >= 9_000.0
+        and anti_top.buy_ratio_5m_pct >= 55.0
+        and latest_c >= latest_o
+        and latest_upper_wick_pct < 25.0
+        and green_vol_last4_pct >= 75.0
+        and higher_low_intact
+        and (not support_broken)
+    )
+    max_local3_vwap_pct = (
+        28.0
+        if is_clean_early_ignition
+        else (12.0 if pair.market_cap < 100_000.0 else (16.0 if pair.market_cap < 250_000.0 else 30.0))
+    )
+    max_macro_vwap_pct = 42.0 if pair.market_cap < 100_000.0 else (48.0 if pair.market_cap < 250_000.0 else 75.0)
+    stalling_high_above_vwap = (
+        vwap_dev_pct > (15.0 if pair.market_cap < 100_000.0 else 22.0)
+        and (
+            latest_body_pct < 1.5
+            or (latest_body_pct < 3.0 and vol_expansion < 0.70)
+        )
+    )
+    vwap_overextended = (not is_mega_viral_exempt) and (
+        (recent3_vwap_dev_pct > max_local3_vwap_pct)
+        or (vwap_dev_pct > max_macro_vwap_pct and not clean_expanding_breakout and not prev_wick_engulfed)
+        or stalling_high_above_vwap
+    )
+    checks.append(
+        GateCheck(
+            id="anti_chase_vwap_ceiling",
+            layer="STRUCTURE",
+            label="[v8.0] Anti-Chase Local VWAP Ceiling (Batas Atas Spike Vertikal 15m/60m)",
+            passed=not vwap_overextended,
+            severity="PASS" if not vwap_overextended else "WAIT_DIP",
+            actual=f"Local15m VWAP {recent3_vwap_dev_pct:+.1f}% · Macro60m {vwap_dev_pct:+.1f}% (Batas Local <= +{max_local3_vwap_pct:.0f}%)",
+            threshold=f"Local15m <= +{max_local3_vwap_pct:.0f}%, Macro60m <= +{max_macro_vwap_pct:.0f}%, bebas stalling tinggi",
+            detail=(
+                f"Entry terkendali dekat VWAP lokal 15m ({recent3_vwap_dev_pct:+.1f}% <= +{max_local3_vwap_pct:.0f}%) — tidak kejar pucuk vertikal."
+                if not vwap_overextended
+                else (
+                    f"TUNGGU DIP (Anti-Chase VWAP): Harga melambung {recent3_vwap_dev_pct:+.1f}% di atas VWAP lokal 15m (> +{max_local3_vwap_pct:.0f}%) — rawan langsung dibanting kembali begitu Anda beli."
+                    if recent3_vwap_dev_pct > max_local3_vwap_pct
+                    else f"TUNGGU DIP (Anti-Chase VWAP): Harga menggantung jauh di atas VWAP 60m ({vwap_dev_pct:+.1f}%) dengan tenaga melemah — tunggu pullback ke VWAP."
+                )
+            ),
+        )
+    )
+
+    # 4c. v8.0 ANTI-BAGHOLDER OVERHEAD WALL (< $100K): hindari beli pantulan di bawah tembok trader nyangkut!
+    if pair.market_cap < 100_000.0:
+        reclaimed_strong_base = (
+            green_vol_last4_pct >= 65.0
+            and vwap_dev_pct >= 0.0
+            and vol_expansion >= 1.35
+            and higher_low_intact
+            and (not support_broken)
+        )
+        bagholder_wall_trap = drawdown_from_peak_pct >= 28.0 and (not reclaimed_strong_base)
+        checks.append(
+            GateCheck(
+                id="anti_bagholder_wall",
+                layer="STRUCTURE",
+                label="[v8.0] Anti-Tembok Bagholder Overhead (< $100K)",
+                passed=not bagholder_wall_trap,
+                severity="PASS" if not bagholder_wall_trap else "VETO",
+                actual=f"DD dari Peak 2j: -{drawdown_from_peak_pct:.1f}% · GreenVol4 {green_vol_last4_pct:.0f}% · VolExp {vol_expansion:.2f}x",
+                threshold="DD < 28% dari puncak 2 jam terakhir (atau reclaim kuat GreenVol4 >= 65% & VolExp >= 1.35x)",
+                detail=(
+                    f"Bebas tembok bagholder berat di atas (DD -{drawdown_from_peak_pct:.1f}%)."
+                    if not bagholder_wall_trap
+                    else f"DITOLAK (Tembok Bagholder): Harga masih -{drawdown_from_peak_pct:.1f}% di bawah puncak 2 jam terakhir — ratusan trader nyangkut siap jual di setiap pantulan."
+                ),
+            )
+        )
+
+    # 4d. v8.0 LIVE 1-MINUTE EXHAUSTION & ANTI-DUMP-START GUARD (Memutus bias lagging 5m pada koin < $100K!)
+    if candles_1m is not None and len(candles_1m) >= 3:
+        c1_last = candles_1m[-1]
+        c1_prev = candles_1m[-2]
+        c1_last_body_pct = ((c1_last[4] - c1_last[1]) / c1_last[1] * 100.0) if c1_last[1] > 0 else 0.0
+        two_red_1m = (c1_last[4] < c1_last[1]) and (c1_prev[4] < c1_prev[1])
+        peak_3m = max(c[2] for c in candles_1m[-3:])
+        dd_3m_pct = max(0.0, (peak_3m - c1_last[4]) / peak_3m * 100.0) if peak_3m > 0 else 0.0
+        c1_range_pct = ((c1_last[2] - c1_last[3]) / c1_last[3] * 100.0) if c1_last[3] > 0 else 0.0
+        c1_wick_pct = _upper_wick_ratio(c1_last) * 100.0
+        wick_1m_reject = c1_range_pct >= 2.5 and c1_wick_pct >= 38.0
+        dump_1m_started = (
+            two_red_1m
+            or c1_last_body_pct <= -3.5
+            or (dd_3m_pct >= 7.5 and c1_last[4] < c1_last[1])
+            or wick_1m_reject
+        )
+        recent_1m_vols = [max(0.0, c[5]) for c in candles_1m[-5:]]
+        peak_prev_1m_vol = max(recent_1m_vols[:-1]) if len(recent_1m_vols) >= 4 else 0.0
+        vol_1m_dried = (
+            peak_prev_1m_vol > 0
+            and recent_1m_vols[-1] < peak_prev_1m_vol * 0.25
+            and c1_last_body_pct < 2.0
+        )
+        live_1m_ok = (not dump_1m_started) and (not vol_1m_dried)
+        m1_reasons: list[str] = []
+        if two_red_1m:
+            m1_reasons.append("2 candle 1m terakhir MERAH beruntun (dump sudah dimulai)")
+        if c1_last_body_pct <= -3.5:
+            m1_reasons.append(f"candle 1m terakhir merah dalam ({c1_last_body_pct:+.1f}%)")
+        if dd_3m_pct >= 7.5 and c1_last[4] < c1_last[1]:
+            m1_reasons.append(f"turun -{dd_3m_pct:.1f}% dari puncak 3 menit terakhir")
+        if wick_1m_reject:
+            m1_reasons.append(f"jarum penolakan 1m panjang ({c1_wick_pct:.0f}% >= 38%)")
+        if vol_1m_dried:
+            m1_reasons.append("volume 1m anjlok < 25% dari puncaknya (minat beli padam)")
+        checks.append(
+            GateCheck(
+                id="micro_1m_live_momentum",
+                layer="STRUCTURE",
+                label="[v8.0] Verifikasi Candle 1-Menit Terakhir (Anti Beli Saat Dump 1m Baru Mulai)",
+                passed=live_1m_ok,
+                severity="PASS" if live_1m_ok else ("VETO" if dump_1m_started else "WAIT_DIP"),
+                actual=f"1m Body {c1_last_body_pct:+.1f}% · Wick {c1_wick_pct:.0f}% · DD3m -{dd_3m_pct:.1f}%",
+                threshold="Bebas 2-red 1m, body > -3.5%, wick < 38%, volume 1m aktif",
+                detail=(
+                    f"Candle 1-menit terakhir bersih & aktif (Body {c1_last_body_pct:+.1f}%, Wick {c1_wick_pct:.0f}%)."
+                    if live_1m_ok
+                    else f"DITOLAK (1m Live Dump Guard): {'; '.join(m1_reasons)}."
+                ),
+            )
+        )
 
     passed = all(c.passed for c in checks)
     has_veto = any((not c.passed) and c.severity == "VETO" for c in checks)
@@ -973,12 +1129,14 @@ def _evaluate_fresh_grad_1m_structure(
     if len(candles_1m) < 2:
         return _evaluate_intraday_ohlcv(pair, anti_top, [], cfg)
 
+    has_min_bars_1m = len(candles_1m) >= 3
     recent = candles_1m[-10:]
     closes = [c[4] for c in recent]
     highs = [c[2] for c in recent]
     lows = [c[3] for c in recent]
     vols = [c[5] for c in recent]
     last_c = recent[-1]
+    prev_c = recent[-2]
 
     current_close = closes[-1]
     peak_high = max(highs)
@@ -991,14 +1149,15 @@ def _evaluate_fresh_grad_1m_structure(
     vwap_1m = (vwap_num / vwap_den) if vwap_den > 0 else current_close
     vwap_dev = ((current_close - vwap_1m) / vwap_1m * 100.0) if vwap_1m > 0 else 0.0
 
-    # Upper wick pada candle 1m terakhir
+    # v8.0 Ketat: Wajib >= 3 bar 1m, Upper wick <= 35%, anti-chase VWAP <= +10%, candle 1m terakhir hijau (>= 0%) & bukan 2-red!
     last_wick_pct = _upper_wick_ratio(last_c) * 100.0
-    wick_ok = last_wick_pct <= 42.0
+    wick_ok = last_wick_pct <= 35.0
+    vwap_ceiling_1m_ok = vwap_dev <= 10.0
 
-    # Anti-Dump Falling Knife: bukan candle merah berat & bertahan di atas lantai dasar migrasi
     last_body_pct = ((last_c[4] - last_c[1]) / last_c[1] * 100.0) if last_c[1] > 0 else 0.0
+    two_red_1m_fg = (last_c[4] < last_c[1]) and (prev_c[4] < prev_c[1])
     above_floor = floor_low > 0 and current_close >= floor_low * 1.02
-    not_red_dump = last_body_pct >= -4.0
+    not_red_dump = last_body_pct >= 0.0 and (not two_red_1m_fg)
     anti_dump_1m_ok = above_floor and not_red_dump
 
     # Higher Low & Green Volume Share (3–5 bar terakhir)
@@ -1012,28 +1171,36 @@ def _evaluate_fresh_grad_1m_structure(
     green_v = sum(max(1.0, c[5]) for c in tail_bars if c[4] >= c[1])
     green_vol_pct = (green_v / tot_v * 100.0) if tot_v > 0 else 50.0
 
-    reclaim_ok = (vwap_dev >= -2.0) or (higher_low_1m and green_vol_pct >= 50.0)
-    passed = wick_ok and anti_dump_1m_ok and reclaim_ok
+    reclaim_ok = (vwap_dev >= -2.0) or (higher_low_1m and green_vol_pct >= 52.0)
+    passed = has_min_bars_1m and wick_ok and vwap_ceiling_1m_ok and anti_dump_1m_ok and reclaim_ok
 
     checks.append(
         GateCheck(
             id="fresh_grad_1m_reclaim",
             layer="STRUCTURE",
-            label="[Faktor 4] Pola 1m Post-Migration Flush -> Higher Low -> Reclaim",
+            label="[Faktor 4 · v8.0] Pola 1m Flush -> Higher Low -> Reclaim (Dekat VWAP <= +10%)",
             passed=passed,
             severity="PASS" if passed else ("VETO" if not anti_dump_1m_ok else "WAIT_DIP"),
-            actual=f"1m VWAP {vwap_dev:+.1f}% · Wick {last_wick_pct:.0f}% · GreenVol {green_vol_pct:.0f}% · Body {last_body_pct:+.1f}%",
-            threshold="Wick <= 42%, tahan di atas lantai migrasi, & Reclaim VWAP >= -2% (atau HL + GreenVol >= 50%)",
+            actual=f"{len(candles_1m)} bar · 1m VWAP {vwap_dev:+.1f}% · Wick {last_wick_pct:.0f}% · GreenVol {green_vol_pct:.0f}% · Body {last_body_pct:+.1f}%",
+            threshold=">=3 bar 1m, Hijau (>=0%), Wick <= 35%, VWAP 1m [-2%..+10%]",
             detail=(
-                f"Struktur 1m lolos Flush-Reclaim (VWAP {vwap_dev:+.1f}%, Wick {last_wick_pct:.0f}%, GreenVol {green_vol_pct:.0f}%)."
+                f"Struktur 1m lolos Flush-Reclaim dekat VWAP (VWAP {vwap_dev:+.1f}%, Wick {last_wick_pct:.0f}%, GreenVol {green_vol_pct:.0f}%)."
                 if passed
                 else (
-                    f"DITOLAK (Faktor 4): Candle 1m sedang dump pasca-migrasi (Body {last_body_pct:+.1f}%, dekat/jebol lantai dasar) — tunggu pantulan hijau."
+                    f"DITOLAK (Faktor 4): Candle 1m merah/dump pasca-migrasi (Body {last_body_pct:+.1f}%, dekat/jebol lantai dasar) — tunggu candle hijau bersih."
                     if not anti_dump_1m_ok
                     else (
-                        f"TUNGGU DIP (Faktor 4): Ekor atas rejection 1m terlalu panjang ({last_wick_pct:.0f}% > 42%) — rawan beli di pucuk sniper."
+                        f"TUNGGU DIP (Faktor 4): Ekor atas rejection 1m terlalu panjang ({last_wick_pct:.0f}% > 35%) — rawan beli di pucuk sniper."
                         if not wick_ok
-                        else f"TUNGGU RECLAIM (Faktor 4): Harga belum merebut kembali VWAP 1m ({vwap_dev:+.1f}%) & GreenVol {green_vol_pct:.0f}% belum dominan."
+                        else (
+                            f"TUNGGU DIP (Faktor 4 Anti-Chase): Harga sudah terlalu jauh di atas VWAP 1m ({vwap_dev:+.1f}% > +10%) — jangan beli di pucuk spike."
+                            if not vwap_ceiling_1m_ok
+                            else (
+                                f"TUNGGU KONFIRMASI (Faktor 4): Baru {len(candles_1m)} bar 1m (< 3 bar) — tunggu minimal 3 menit struktur Flush-Reclaim terbentuk."
+                                if not has_min_bars_1m
+                                else f"TUNGGU RECLAIM (Faktor 4): Harga belum merebut kembali VWAP 1m ({vwap_dev:+.1f}%) & GreenVol {green_vol_pct:.0f}% belum dominan."
+                            )
+                        )
                     )
                 )
             ),
@@ -1078,12 +1245,12 @@ def evaluate_candle_structure(
     cfg: BotConfig,
     candles_1m: Optional[list[list[float]]] = None,
 ) -> StructureResult:
-    """Router deterministik Layer 2B: Fresh-Grad 1m Reclaim vs Intraday 5m vs Daily Consolidation 1h."""
+    """Router deterministik Layer 2B: Fresh-Grad 1m Reclaim vs Intraday 5m (+1m Live Dump Guard <$100K) vs Daily Consolidation 1h."""
     if anti_top.is_fresh_grad_ignition and candles_1m is not None and len(candles_1m) >= 2:
         return _evaluate_fresh_grad_1m_structure(pair, anti_top, candles_1m, cfg)
     if anti_top.age_minutes >= 20.0 * 60.0:
         return _evaluate_daily_consolidation_ohlcv(pair, anti_top, candles_1h, candles_5m)
-    return _evaluate_intraday_ohlcv(pair, anti_top, candles_5m, cfg)
+    return _evaluate_intraday_ohlcv(pair, anti_top, candles_5m, cfg, candles_1m=candles_1m)
 
 
 def aggregate_1m_to_3m_candles(candles_1m: list[list[float]]) -> list[list[float]]:
@@ -1113,11 +1280,11 @@ async def fetch_and_evaluate_structure(
     anti_top: AntiTopResult,
     cfg: BotConfig,
 ) -> StructureResult:
-    """Tarik OHLCV dari GeckoTerminal sesuai usia token (Faktor 4: 1m khusus Fresh-Grad, 5m Intraday, 1h Daily)."""
+    """Tarik OHLCV dari GeckoTerminal sesuai usia token (v8.0: 1m wajib ditarik untuk SEMUA intraday < $100K + Fresh-Grad!)."""
     gt_bases = cfg.geckoterminal_base_urls()
     if anti_top.is_fresh_grad_ignition:
         candles_1m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 1, 12, base_urls=gt_bases)
-        if len(candles_1m) >= 2:
+        if len(candles_1m) >= 3:
             return evaluate_candle_structure(pair, anti_top, [], [], cfg, candles_1m=candles_1m)
         return evaluate_candle_structure(pair, anti_top, [], [], cfg)
     if anti_top.age_minutes >= 20.0 * 60.0:
@@ -1126,14 +1293,16 @@ async def fetch_and_evaluate_structure(
         candles_5m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 5, 12, base_urls=gt_bases)
         return evaluate_candle_structure(pair, anti_top, candles_5m, candles_1h, cfg)
     candles_5m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 5, 24, base_urls=gt_bases)
-    if len(candles_5m) < 4 and (
+    candles_1m_live: Optional[list[list[float]]] = None
+    if pair.market_cap < 100_000.0 or len(candles_5m) < 4:
+        await asyncio.sleep(0.30)
+        candles_1m_live = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 1, 24, base_urls=gt_bases)
+    if len(candles_5m) < 4 and candles_1m_live and (
         anti_top.age_minutes <= 25.0
         or anti_top.is_hyper_viral_fasttrack
         or anti_top.is_viral_velocity
     ):
-        await asyncio.sleep(0.35)
-        candles_1m = await fetch_pool_ohlcv(client, pair.pair_address, "minute", 1, 24, base_urls=gt_bases)
-        synth_early = aggregate_1m_to_3m_candles(candles_1m)
+        synth_early = aggregate_1m_to_3m_candles(candles_1m_live)
         if len(synth_early) >= 4:
-            return evaluate_candle_structure(pair, anti_top, synth_early, [], cfg)
-    return evaluate_candle_structure(pair, anti_top, candles_5m, [], cfg)
+            return evaluate_candle_structure(pair, anti_top, synth_early, [], cfg, candles_1m=candles_1m_live)
+    return evaluate_candle_structure(pair, anti_top, candles_5m, [], cfg, candles_1m=candles_1m_live)
