@@ -97,7 +97,14 @@ export interface JupiterTokenV2Like {
     numOrganicBuyers?: number;
     numNetBuyers?: number;
     buyVolume?: number;
+    sellVolume?: number;
     buyOrganicVolume?: number;
+    holderChange?: number;
+  };
+  stats1h?: {
+    buyVolume?: number;
+    sellVolume?: number;
+    holderChange?: number;
   };
 }
 
@@ -647,7 +654,7 @@ export function evaluateSecurityLayer(
   }
 
   // =========================================================================
-  // v6.3 JALUR 4 · 6-FACTOR ANTI-DUMP FRESH-GRADUATION SHIELD
+  // v7.0 UNIVERSAL 4-PROOF REAL MONEY & ORGANIC GUARD (Jupiter Token v2)
   // =========================================================================
   let bundleInsiderPct = 0;
   let devMintsVal: number | null = null;
@@ -658,6 +665,9 @@ export function evaluateSecurityLayer(
   let numTraders5mVal: number | null = null;
   let freshWalletClusterPctVal: number | null = null;
   let healthyWalletsCountVal: number | null = null;
+  let netDollarInflow5mVal: number | null = null;
+  let buyVolShare5mVal: number | null = null;
+  let holderChange1hVal: number | null = null;
 
   const hasDexSocials = Array.isArray(pair.info?.socials) && pair.info.socials.length > 0;
   const hasDexWeb = Array.isArray(pair.info?.websites) && pair.info.websites.length > 0;
@@ -671,6 +681,123 @@ export function evaluateSecurityLayer(
   const socialDnaVerified = hasDexSocials || hasDexWeb || jupHasSocials;
   let freshGrad6FactorPassed = false;
 
+  if (jupToken) {
+    if (typeof jupToken.organicScore === 'number') {
+      organicScoreVal = Number(jupToken.organicScore.toFixed(1));
+    }
+    const s5All = jupToken.stats5m;
+    const s1hAll = jupToken.stats1h;
+    if (typeof s5All?.numTraders === 'number') numTraders5mVal = Math.round(s5All.numTraders);
+    if (typeof s5All?.numOrganicBuyers === 'number') {
+      numOrganicBuyers5mVal = Math.round(s5All.numOrganicBuyers);
+    }
+    if (typeof s5All?.numNetBuyers === 'number') numNetBuyers5mVal = Math.round(s5All.numNetBuyers);
+
+    const buyVol5mAll = asNum(s5All?.buyVolume, 0);
+    const sellVol5mAll = asNum(s5All?.sellVolume, 0);
+    const totVol5mAll = buyVol5mAll + sellVol5mAll;
+    if (totVol5mAll > 0) {
+      netDollarInflow5mVal = Number((buyVol5mAll - sellVol5mAll).toFixed(1));
+      buyVolShare5mVal = Number(((buyVol5mAll / totVol5mAll) * 100).toFixed(1));
+    }
+
+    const buyVol1hAll = asNum(s1hAll?.buyVolume, 0);
+    const sellVol1hAll = asNum(s1hAll?.sellVolume, 0);
+    const totVol1hAll = buyVol1hAll + sellVol1hAll;
+    const buyVolShare1hVal =
+      totVol1hAll > 0 ? Number(((buyVol1hAll / totVol1hAll) * 100).toFixed(1)) : null;
+
+    const buyOrgVol5mAll =
+      typeof s5All?.buyOrganicVolume === 'number' ? s5All.buyOrganicVolume : null;
+    const holderChg5mAll = typeof s5All?.holderChange === 'number' ? s5All.holderChange : null;
+    const holderChg1hAll = typeof s1hAll?.holderChange === 'number' ? s1hAll.holderChange : null;
+    if (holderChg1hAll !== null) {
+      holderChange1hVal = Number(holderChg1hAll.toFixed(2));
+    }
+
+    if (s5All || s1hAll || organicScoreVal !== null) {
+      const minOrgReq = isVeteranSwing || isMegaHype ? 35 : 40;
+      const rmDollar5mOk = !(totVol5mAll >= 1_500 && buyVolShare5mVal !== null && buyVolShare5mVal < 51);
+      const rmDollar1hOk = !(totVol1hAll >= 5_000 && buyVolShare1hVal !== null && buyVolShare1hVal < 49.5);
+      const rmOrgScoreOk = organicScoreVal === null || organicScoreVal >= minOrgReq;
+      const rmOrgVolOk = !(
+        buyVol5mAll >= 3_000 &&
+        buyOrgVol5mAll !== null &&
+        buyOrgVol5mAll / buyVol5mAll < 0.25
+      );
+      const rmNetBuyersOk = numNetBuyers5mVal === null || numNetBuyers5mVal > 0;
+      const rmHolderGrowthOk = !(
+        holderChg5mAll !== null &&
+        holderChg1hAll !== null &&
+        holderChg5mAll < -0.5 &&
+        holderChg1hAll < -1.0
+      );
+      const realMoneyOk =
+        rmDollar5mOk &&
+        rmDollar1hOk &&
+        rmOrgScoreOk &&
+        rmOrgVolOk &&
+        rmNetBuyersOk &&
+        rmHolderGrowthOk;
+
+      const rmReasons: string[] = [];
+      if (!rmDollar5mOk) {
+        rmReasons.push(
+          `Fake-Click Whale Dump 5m (BuyVol ${buyVolShare5mVal?.toFixed(1)}% < 51%, Net $${Math.round(netDollarInflow5mVal ?? 0).toLocaleString()})`
+        );
+      }
+      if (!rmDollar1hOk) {
+        rmReasons.push(`Distribusi Dolar 1h (BuyVol1h ${buyVolShare1hVal?.toFixed(1)}% < 49.5%)`);
+      }
+      if (!rmOrgScoreOk) {
+        rmReasons.push(`OrganicScore rendah (${organicScoreVal?.toFixed(1)} < ${minOrgReq})`);
+      }
+      if (!rmOrgVolOk) {
+        const orgPct5m = buyOrgVol5mAll !== null && buyVol5mAll > 0 ? (buyOrgVol5mAll / buyVol5mAll) * 100 : 0;
+        rmReasons.push(`Wash-Bot 5m (Volume Organik ${orgPct5m.toFixed(0)}% < 25%)`);
+      }
+      if (!rmNetBuyersOk) {
+        rmReasons.push(`Net Buyers 5m negatif/nol (${numNetBuyers5mVal})`);
+      }
+      if (!rmHolderGrowthOk) {
+        rmReasons.push(`Holder kabur (5m ${holderChg5mAll?.toFixed(1)}%, 1h ${holderChg1hAll?.toFixed(1)}%)`);
+      }
+
+      const actualParts: string[] = [];
+      if (buyVolShare5mVal !== null && netDollarInflow5mVal !== null) {
+        actualParts.push(
+          `BuyVol5m ${buyVolShare5mVal.toFixed(0)}% (${netDollarInflow5mVal >= 0 ? '+' : '-'}$${Math.abs(Math.round(netDollarInflow5mVal)).toLocaleString()})`
+        );
+      }
+      if (organicScoreVal !== null) actualParts.push(`Org ${organicScoreVal.toFixed(0)}`);
+      if (numNetBuyers5mVal !== null) {
+        actualParts.push(`NetBuy ${numNetBuyers5mVal >= 0 ? '+' : ''}${numNetBuyers5mVal}`);
+      }
+      if (holderChange1hVal !== null) {
+        actualParts.push(`HΔ1h ${holderChange1hVal >= 0 ? '+' : ''}${holderChange1hVal.toFixed(1)}%`);
+      }
+
+      checks.push({
+        id: 'real_money_orderflow',
+        layer: 'SECURITY',
+        label: '[v7.0] 4-Bukti Uang Riil & Organik (Jupiter Token v2)',
+        passed: realMoneyOk,
+        severity: 'HARD_VETO',
+        actual: actualParts.length > 0 ? actualParts.join(' · ') : 'Terverifikasi',
+        threshold: `BuyVol5m >= 51%, BuyVol1h >= 49.5%, OrgScore >= ${minOrgReq}, OrgVol >= 25%, NetBuy > 0, Holder tidak kabur`,
+        detail: realMoneyOk
+          ? 'Arus dolar riil positif (pembeli organik dominan & bebas wash-bot/whale dump).'
+          : `DITOLAK (Real Money Guard): ${rmReasons.join('; ')}.`,
+      });
+      if (!realMoneyOk) {
+        vetoReasons.push(`[Real Money Guard] ${rmReasons[0]}`);
+      }
+    }
+  }
+
+  // =========================================================================
+  // v6.3 JALUR 4 · 6-FACTOR ANTI-DUMP FRESH-GRADUATION SHIELD
+  // =========================================================================
   if (isFreshGrad) {
     // --- FAKTOR 1: Anti-Jito-Bundle & Insider Cluster ---
     let insiderNetworksPct = 0;
@@ -924,6 +1051,9 @@ export function evaluateSecurityLayer(
       healthyWalletsCount: healthyWalletsCountVal,
       socialDnaVerified,
       freshGrad6FactorPassed,
+      netDollarInflow5mUsd: netDollarInflow5mVal,
+      buyVolShare5mPct: buyVolShare5mVal,
+      holderChange1hPct: holderChange1hVal,
     },
   };
 }

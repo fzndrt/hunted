@@ -91,6 +91,9 @@ export interface SecurityAuditResult {
     healthyWalletsCount?: number | null;
     socialDnaVerified?: boolean;
     freshGrad6FactorPassed?: boolean;
+    netDollarInflow5mUsd?: number | null;
+    buyVolShare5mPct?: number | null;
+    holderChange1hPct?: number | null;
   };
 }
 
@@ -139,6 +142,8 @@ export interface AntiTopResult {
     isFreshGradIgnition?: boolean;
     isVeteranSwing?: boolean;
     isMegaHypeConviction?: boolean;
+    isPostDipReclaim?: boolean;
+    isHighVelBase?: boolean;
     signalTrack?: SignalTrack;
   };
 }

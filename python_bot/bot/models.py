@@ -117,6 +117,10 @@ class SecurityResult:
     healthy_wallets_count: Optional[int] = None
     social_dna_verified: bool = False
     fresh_grad_6factor_passed: bool = False
+    # v7.0 Universal Real Money & Organic Orderflow Telemetry (Jupiter Token v2)
+    net_dollar_inflow_5m_usd: Optional[float] = None
+    buy_vol_share_5m_pct: Optional[float] = None
+    holder_change_1h_pct: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -160,6 +164,8 @@ class AntiTopResult:
     is_micro_scalp: bool = False
     is_veteran_swing: bool = False
     is_mega_hype_conviction: bool = False
+    is_post_dip_reclaim: bool = False
+    is_high_vel_base: bool = False
     signal_track: SignalTrack = "EARLY_MICROCAP"
 
 

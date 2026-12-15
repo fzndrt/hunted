@@ -37,18 +37,30 @@ async def scanner_loop(
     while not stop_event.is_set():
         try:
             watchlist_mints = await store.list_watchlist_mints(limit=15)
-            results, notes = await run_scan_cycle(client, cfg, watchlist_mints=watchlist_mints)
+            incubator_mints = await store.list_incubator_mints(limit=25)
+            new_incubator: list[str] = []
+            results, notes = await run_scan_cycle(
+                client,
+                cfg,
+                watchlist_mints=watchlist_mints,
+                incubator_mints=incubator_mints,
+                new_incubator_out=new_incubator,
+            )
             ready = [r for r in results if r.verdict == "ENTRY_READY"]
             watch = [r for r in results if r.verdict == "WATCH_PULLBACK"]
             for w in watch:
                 if w.security.passed:
                     await store.add_watchlist_mint(w.pair.mint, ttl_minutes=120)
+            for m in new_incubator[:10]:
+                await store.add_incubator_mint(m, ttl_minutes=480)
             logger.info(
-                "Scan v6.3 Penta-Track selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | feeds=%s",
+                "Scan v7.0 selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | inc=%d (+%d) | feeds=%s",
                 len(results),
                 len(ready),
                 len(watch),
                 len(watchlist_mints),
+                len(incubator_mints),
+                len(new_incubator[:10]),
                 ",".join(notes),
             )
             for audit in ready:
@@ -74,10 +86,12 @@ async def scanner_loop(
                         sent = await tg.send_message(client, msg, chat_id=target_chat)
                         if sent:
                             await store.remove_watchlist_mint(audit.pair.mint)
+                            await store.remove_incubator_mint(audit.pair.mint)
                         else:
                             await store.release_alert_cooldown(audit.pair.mint, alert_kind)
                     else:
                         await store.remove_watchlist_mint(audit.pair.mint)
+                        await store.remove_incubator_mint(audit.pair.mint)
                         logger.info(
                             "ENTRY READY [%s]: $%s (%s) score=%d",
                             audit.signal_track,

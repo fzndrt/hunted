@@ -4093,6 +4093,346 @@ def test_v64_weth_quote_etch_discovery_and_early_long_breath_climber() -> None:
     assert any(c.id == "hard_quote_mint" and not c.passed for c in sec_fake.checks)
 
 
+def test_v70_real_money_guard_incubator_and_hamx_solcat_dauntless_replays() -> None:
+    """
+    Replay v7.0:
+      1) $HAMX (Qs37PWx...pump): High-Velocity Base Consolidation di $115K (usia 15m, Vol5m $176K,
+         5m -3.1%, 1h +386%, launch wick absorption di atas VWAP, Net Dollar Inflow +$42K, Org 75) -> ENTRY_READY!
+      2) $SOLCAT (5dAtf9...8kZ): Post-Dip Reclaim di $43.2K (usia 75m, 5m +28%, 1h +164%, Net Inflow +$1.8K) -> ENTRY_READY!
+      3) $DAUNTLESS (EjHFef...UKYa): Post-Dip Reclaim tidur 3j di $55K (usia 245m, 5m +38%, 1h +285%) -> ENTRY_READY!
+      4) Anti-Bad-Coin Real Money Guard: Fake-Click Whale Dump, Wash-Bot, NetBuy<=0, & Holder Kabur -> HARD VETO!
+      5) Graduation Incubator SQLite CRUD (add / list / remove).
+    """
+    from dataclasses import replace
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+    from bot.structure import evaluate_candle_structure
+    from bot.telegram_notifier import format_entry_alert
+
+    cfg = BotConfig()
+    now_ms = 1_776_200_000_000
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(
+            GateCheck("jup_01", "EXECUTION", "0.1 SOL", True, "PASS", "1.4%", "<= 4.5%", "ok"),
+            GateCheck("jup_1", "EXECUTION", "1.0 SOL", True, "PASS", "3.8%", "<= 13.5%", "ok"),
+        ),
+        round_trip_loss_01_sol_pct=1.4,
+        depth_loss_1_sol_pct=3.8,
+        buy_impact_01_sol_pct=0.5,
+        sell_impact_01_sol_pct=0.9,
+    )
+
+    # 1. Replay $HAMX di base konsolidasi $115K sebelum meledak ke $1.23M
+    hamx_pair = _make_pair(
+        mint="Qs37PWxDELar6hguZk5yo7Tp1rmaPUrxbZ9b2U6pump",
+        pair_address="HamxPool11111111111111111111111111111111111",
+        dex_id="pumpswap",
+        symbol="HAMX",
+        name="HAMX",
+        quote_mint=SOL_MINT,
+        quote_symbol="SOL",
+        price_usd=0.000115,
+        market_cap=115_000.0,
+        liquidity_usd=29_000.0,     # 25.2% MC >= 14%
+        vol_m5=176_000.0,           # Vol5m raksasa >= $60K
+        vol_h1=620_000.0,           # Turn1h = 5.39x >= 1.80x
+        vol_h6=620_000.0,
+        vol_h24=620_000.0,
+        buys_m5=1_420,
+        sells_m5=1_080,             # 2500 tx -> $70.4/tx >= $35, 56.8% buy
+        buys_h1=4_900,
+        sells_h1=3_600,             # 8500 tx -> 57.6% buy
+        buys_h6=4_900,
+        sells_h6=3_600,
+        buys_h24=4_900,
+        sells_h24=3_600,
+        price_change_m5=-3.1,       # konsolidasi rapi di base (-4.5%..+22%)
+        price_change_h1=386.0,
+        price_change_h6=386.0,
+        price_change_h24=386.0,
+        pool_count=1,
+        is_boosted=False,
+        has_socials=True,
+        social_count=2,
+        has_website=True,
+        pair_created_at_ms=now_ms - 15 * 60_000,
+        feed_sources=("jup_recent_grad", "jup_organic_5m", "incubator_rescan"),
+    )
+    hamx_rc = _clean_rugcheck()
+    hamx_rc["totalHolders"] = 580
+    hamx_jup = {
+        "organicScore": 75.0,
+        "stats5m": {
+            "buyVolume": 109_000.0,
+            "sellVolume": 67_000.0,         # Net +$42K, BuyVol 61.9%
+            "buyOrganicVolume": 82_000.0,   # 75.2% organik
+            "numTraders": 410,
+            "numOrganicBuyers": 240,
+            "numNetBuyers": 68,
+            "holderChange": 4.2,
+        },
+        "stats1h": {
+            "buyVolume": 370_000.0,
+            "sellVolume": 250_000.0,        # BuyVol1h 59.7%
+            "holderChange": 12.0,
+        },
+    }
+    at_hamx = evaluate_anti_top(hamx_pair, cfg, now_ms=now_ms)
+    assert at_hamx.passed, f"HAMX L2A failed: {[c.detail for c in at_hamx.checks if not c.passed]}"
+    assert at_hamx.is_high_vel_base is True
+    sec_hamx = evaluate_security(hamx_pair, hamx_rc, now_ms=now_ms, jup_token=hamx_jup)
+    assert sec_hamx.passed, f"HAMX L1 failed: {[c.detail for c in sec_hamx.checks if not c.passed]}"
+    assert sec_hamx.net_dollar_inflow_5m_usd == 42_000.0
+    assert sec_hamx.buy_vol_share_5m_pct is not None and sec_hamx.buy_vol_share_5m_pct > 60.0
+    assert sec_hamx.holder_change_1h_pct == 12.0
+
+    # OHLCV 5m $HAMX: candle awal punya launch shakeout wick ke 0.000187, lalu base padat di 0.000112–0.000118 di atas VWAP
+    hamx_candles = [
+        [1_776_199_100, 0.000040, 0.000095, 0.000038, 0.000088, 120_000.0],
+        [1_776_199_400, 0.000088, 0.000187, 0.000085, 0.000112, 240_000.0],  # launch wick shakeout
+        [1_776_199_700, 0.000112, 0.000124, 0.000105, 0.000118, 195_000.0],  # higher low di atas VWAP
+        [1_776_200_000, 0.000118, 0.000121, 0.000110, 0.000115, 176_000.0],  # konsolidasi rapi
+    ]
+    st_hamx = evaluate_candle_structure(hamx_pair, at_hamx, hamx_candles, [], cfg)
+    assert st_hamx.passed, f"HAMX L2B failed: {st_hamx.summary}"
+    audit_hamx = score_and_finalize(hamx_pair, sec_hamx, at_hamx, exec_ok, cfg, structure=st_hamx)
+    assert audit_hamx.verdict == "ENTRY_READY"
+    hamx_alert = format_entry_alert(audit_hamx)
+    assert "[JALUR 1 · HIGH-VEL BASE]" in hamx_alert
+    assert "Net Inflow 5m" in hamx_alert
+
+    # 2. Replay $SOLCAT di Post-Dip Reclaim $43.2K (lulus $22K -> dip $11K -> reclaim $43.2K -> peak $94.8K)
+    solcat_pair = _make_pair(
+        mint="5dAtf9m4ibT8AExdz3RD1g6wukQz5rPtj9ovFZSzr8kZ",
+        pair_address="SolcatPool111111111111111111111111111111111",
+        dex_id="pumpswap",
+        symbol="SOLCAT",
+        name="SolCat",
+        quote_mint=SOL_MINT,
+        quote_symbol="SOL",
+        price_usd=0.0000432,
+        market_cap=43_200.0,
+        liquidity_usd=13_500.0,     # 31.3% MC >= 20%
+        vol_m5=5_000.0,             # accel = 5000 / (28000/12) = 2.14x >= 1.35x
+        vol_h1=28_000.0,            # Turn1h = 0.65x >= 0.35x
+        vol_h6=42_000.0,
+        vol_h24=42_000.0,
+        buys_m5=52,
+        sells_m5=30,                # 82 tx -> $61/tx, 63.4% buy
+        buys_h1=280,
+        sells_h1=195,               # 475 tx -> $58.9/tx, 58.9% buy
+        buys_h6=410,
+        sells_h6=320,
+        buys_h24=410,
+        sells_h24=320,
+        price_change_m5=28.0,
+        price_change_h1=164.0,
+        price_change_h6=120.0,
+        price_change_h24=120.0,
+        pool_count=1,
+        is_boosted=False,
+        has_socials=True,
+        social_count=2,
+        has_website=True,
+        pair_created_at_ms=now_ms - 75 * 60_000,
+        feed_sources=("incubator_rescan", "jup_organic_5m"),
+    )
+    solcat_rc = _clean_rugcheck()
+    solcat_rc["totalHolders"] = 310
+    solcat_jup = {
+        "organicScore": 59.8,
+        "stats5m": {
+            "buyVolume": 3_400.0,
+            "sellVolume": 1_600.0,          # Net +$1.8K, BuyVol 68.0%
+            "buyOrganicVolume": 2_200.0,    # 64.7% organik
+            "numTraders": 54,
+            "numOrganicBuyers": 32,
+            "numNetBuyers": 14,
+            "holderChange": 2.4,
+        },
+        "stats1h": {
+            "buyVolume": 16_500.0,
+            "sellVolume": 11_500.0,         # BuyVol1h 58.9%
+            "holderChange": 8.5,
+        },
+    }
+    at_solcat = evaluate_anti_top(solcat_pair, cfg, now_ms=now_ms)
+    assert at_solcat.passed, f"SOLCAT L2A failed: {[c.detail for c in at_solcat.checks if not c.passed]}"
+    assert at_solcat.is_post_dip_reclaim is True
+    sec_solcat = evaluate_security(solcat_pair, solcat_rc, now_ms=now_ms, jup_token=solcat_jup)
+    assert sec_solcat.passed, f"SOLCAT L1 failed: {[c.detail for c in sec_solcat.checks if not c.passed]}"
+    audit_solcat = score_and_finalize(solcat_pair, sec_solcat, at_solcat, exec_ok, cfg)
+    assert audit_solcat.verdict == "ENTRY_READY"
+    solcat_alert = format_entry_alert(audit_solcat)
+    assert "[JALUR 1 · POST-DIP RECLAIM]" in solcat_alert
+
+    # 3. Replay $DAUNTLESS di Post-Dip Reclaim $55K (tidur 3 jam pasca-dip $8.7K -> reclaim $55K -> peak $168.7K)
+    dauntless_pair = _make_pair(
+        mint="EjHFefFvbHHt8Fzq4DnTtMLQeXCWCkybkVS5m6DWUKYa",
+        pair_address="DauntPool1111111111111111111111111111111111",
+        dex_id="raydium",
+        symbol="DAUNTLESS",
+        name="Dauntless",
+        quote_mint=SOL_MINT,
+        quote_symbol="SOL",
+        price_usd=0.000055,
+        market_cap=55_000.0,
+        liquidity_usd=18_500.0,     # 33.6% MC >= 20%
+        vol_m5=6_500.0,             # accel = 6500 / (24000/12) = 3.25x >= 1.35x
+        vol_h1=24_000.0,            # Turn1h = 0.44x >= 0.35x
+        vol_h6=48_000.0,
+        vol_h24=48_000.0,
+        buys_m5=60,
+        sells_m5=32,                # 92 tx -> $70.7/tx, 65.2% buy
+        buys_h1=240,
+        sells_h1=160,               # 400 tx -> $60/tx, 60.0% buy
+        buys_h6=460,
+        sells_h6=380,
+        buys_h24=460,
+        sells_h24=380,
+        price_change_m5=38.0,
+        price_change_h1=285.0,
+        price_change_h6=110.0,
+        price_change_h24=110.0,
+        pool_count=1,
+        is_boosted=False,
+        has_socials=True,
+        social_count=2,
+        has_website=True,
+        pair_created_at_ms=now_ms - 245 * 60_000,
+        feed_sources=("incubator_rescan", "dex_raydium"),
+    )
+    dauntless_jup = {
+        "organicScore": 62.0,
+        "stats5m": {
+            "buyVolume": 4_450.0,
+            "sellVolume": 2_050.0,          # Net +$2.4K, BuyVol 68.5%
+            "buyOrganicVolume": 3_100.0,    # 69.7% organik
+            "numTraders": 64,
+            "numOrganicBuyers": 40,
+            "numNetBuyers": 18,
+            "holderChange": 3.1,
+        },
+        "stats1h": {
+            "buyVolume": 14_800.0,
+            "sellVolume": 9_200.0,          # BuyVol1h 61.7%
+            "holderChange": 11.4,
+        },
+    }
+    at_daunt = evaluate_anti_top(dauntless_pair, cfg, now_ms=now_ms)
+    assert at_daunt.passed, f"DAUNTLESS L2A failed: {[c.detail for c in at_daunt.checks if not c.passed]}"
+    assert at_daunt.is_post_dip_reclaim is True
+    sec_daunt = evaluate_security(dauntless_pair, solcat_rc, now_ms=now_ms, jup_token=dauntless_jup)
+    assert sec_daunt.passed, f"DAUNTLESS L1 failed: {[c.detail for c in sec_daunt.checks if not c.passed]}"
+    audit_daunt = score_and_finalize(dauntless_pair, sec_daunt, at_daunt, exec_ok, cfg)
+    assert audit_daunt.verdict == "ENTRY_READY"
+
+    # 4. Anti-Bad-Coin Real Money Guard (SEMUA JALUR): 4 Jebakan WAJIB HARD VETO!
+    # 4a) Fake-Click Whale Dump: DexScreener 80% buy clicks tapi BuyVol USD hanya 20% ($1.2K vs $4.8K sell)
+    fake_click_pair = replace(solcat_pair, buys_m5=80, sells_m5=20)
+    fake_click_jup = {
+        "organicScore": 65.0,
+        "stats5m": {
+            "buyVolume": 1_200.0,
+            "sellVolume": 4_800.0,          # BuyVol 20.0% < 51% -> VETO!
+            "buyOrganicVolume": 900.0,
+            "numNetBuyers": 10,
+            "holderChange": 1.0,
+        },
+        "stats1h": {"buyVolume": 15_000.0, "sellVolume": 12_000.0, "holderChange": 2.0},
+    }
+    sec_fake_click = evaluate_security(fake_click_pair, solcat_rc, now_ms=now_ms, jup_token=fake_click_jup)
+    assert not sec_fake_click.passed
+    assert any(c.id == "real_money_orderflow" and not c.passed for c in sec_fake_click.checks)
+
+    # 4b) Wash-Bot: OrganicScore rendah (18) & Volume Organik hanya 4% ($200 dari $5000)
+    wash_low_score_jup = {
+        "organicScore": 18.0,
+        "stats5m": {
+            "buyVolume": 5_000.0,
+            "sellVolume": 2_000.0,
+            "buyOrganicVolume": 3_500.0,
+            "numNetBuyers": 12,
+            "holderChange": 1.0,
+        },
+        "stats1h": {"buyVolume": 16_000.0, "sellVolume": 11_000.0, "holderChange": 2.0},
+    }
+    sec_wash_score = evaluate_security(solcat_pair, solcat_rc, now_ms=now_ms, jup_token=wash_low_score_jup)
+    assert not sec_wash_score.passed
+    assert any(c.id == "real_money_orderflow" and not c.passed for c in sec_wash_score.checks)
+
+    wash_low_vol_jup = {
+        "organicScore": 62.0,
+        "stats5m": {
+            "buyVolume": 5_000.0,
+            "sellVolume": 2_000.0,
+            "buyOrganicVolume": 200.0,      # 4% < 25% -> VETO!
+            "numNetBuyers": 12,
+            "holderChange": 1.0,
+        },
+        "stats1h": {"buyVolume": 16_000.0, "sellVolume": 11_000.0, "holderChange": 2.0},
+    }
+    sec_wash_vol = evaluate_security(solcat_pair, solcat_rc, now_ms=now_ms, jup_token=wash_low_vol_jup)
+    assert not sec_wash_vol.passed
+    assert any(c.id == "real_money_orderflow" and not c.passed for c in sec_wash_vol.checks)
+
+    # 4c) Negative Net Buyers (numNetBuyers = -4) -> VETO!
+    neg_net_jup = {
+        "organicScore": 65.0,
+        "stats5m": {
+            "buyVolume": 4_000.0,
+            "sellVolume": 2_000.0,
+            "buyOrganicVolume": 2_500.0,
+            "numNetBuyers": -4,
+            "holderChange": 0.5,
+        },
+        "stats1h": {"buyVolume": 15_000.0, "sellVolume": 10_000.0, "holderChange": 2.0},
+    }
+    sec_neg_net = evaluate_security(solcat_pair, solcat_rc, now_ms=now_ms, jup_token=neg_net_jup)
+    assert not sec_neg_net.passed
+    assert any(c.id == "real_money_orderflow" and not c.passed for c in sec_neg_net.checks)
+
+    # 4d) Fleeing Holders (5m -3.0%, 1h -8.0%) -> VETO!
+    flee_jup = {
+        "organicScore": 65.0,
+        "stats5m": {
+            "buyVolume": 4_000.0,
+            "sellVolume": 2_000.0,
+            "buyOrganicVolume": 2_500.0,
+            "numNetBuyers": 8,
+            "holderChange": -3.0,
+        },
+        "stats1h": {
+            "buyVolume": 15_000.0,
+            "sellVolume": 10_000.0,
+            "holderChange": -8.0,
+        },
+    }
+    sec_flee = evaluate_security(solcat_pair, solcat_rc, now_ms=now_ms, jup_token=flee_jup)
+    assert not sec_flee.passed
+    assert any(c.id == "real_money_orderflow" and not c.passed for c in sec_flee.checks)
+
+    # 5. Graduation Incubator SQLite CRUD (8h TTL)
+    async def _check_incubator() -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "incubator_test.db")
+            store = ExitGuardStore(db_path=db_path)
+            await store.add_incubator_mint(dauntless_pair.mint, ttl_minutes=480)
+            await store.add_incubator_mint(solcat_pair.mint, ttl_minutes=480)
+            listed = await store.list_incubator_mints(limit=25)
+            assert dauntless_pair.mint in listed
+            assert solcat_pair.mint in listed
+            await store.remove_incubator_mint(dauntless_pair.mint)
+            listed_after = await store.list_incubator_mints(limit=25)
+            assert dauntless_pair.mint not in listed_after
+            assert solcat_pair.mint in listed_after
+
+    asyncio.run(_check_incubator())
+
+
+
 
 
 

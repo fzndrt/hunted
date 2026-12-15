@@ -432,3 +432,63 @@ class ExitGuardStore:
         async with self._lock:
             with self._connect() as conn:
                 conn.execute("DELETE FROM watchlist WHERE mint = ?", (clean,))
+
+    async def add_incubator_mint(self, mint: str, ttl_minutes: int = 480) -> None:
+        """Simpan koin baru lulus migrasi DEX ke Graduation Incubator (8 jam) agar reclaim pasca-dip tertangkap."""
+        clean = mint.strip()
+        if not is_valid_solana_mint(clean):
+            return
+        expires_at = int(time.time() * 1000) + max(30, ttl_minutes) * 60_000
+        async with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS incubator (
+                        mint TEXT PRIMARY KEY,
+                        expires_at_ms INTEGER NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO incubator (mint, expires_at_ms)
+                    VALUES (?, ?)
+                    ON CONFLICT(mint) DO UPDATE SET expires_at_ms = excluded.expires_at_ms
+                    """,
+                    (clean, expires_at),
+                )
+
+    async def list_incubator_mints(self, limit: int = 25) -> list[str]:
+        now = int(time.time() * 1000)
+        async with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS incubator (
+                        mint TEXT PRIMARY KEY,
+                        expires_at_ms INTEGER NOT NULL
+                    )
+                    """
+                )
+                conn.execute("DELETE FROM incubator WHERE expires_at_ms <= ?", (now,))
+                rows = conn.execute(
+                    "SELECT mint FROM incubator ORDER BY expires_at_ms DESC LIMIT ?",
+                    (max(1, limit),),
+                ).fetchall()
+                return [str(r["mint"]) for r in rows]
+
+    async def remove_incubator_mint(self, mint: str) -> None:
+        clean = mint.strip()
+        if not clean:
+            return
+        async with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS incubator (
+                        mint TEXT PRIMARY KEY,
+                        expires_at_ms INTEGER NOT NULL
+                    )
+                    """
+                )
+                conn.execute("DELETE FROM incubator WHERE mint = ?", (clean,))

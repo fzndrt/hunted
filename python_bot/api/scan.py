@@ -57,15 +57,24 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
     alert_diagnostics: list[dict] = []
 
     async with httpx.AsyncClient(
-        headers={"User-Agent": "CorridorDeskVercel/6.3"},
+        headers={"User-Agent": "CorridorDeskVercel/7.0"},
         follow_redirects=False,
     ) as client:
-        # 1. Tarik Watchlist Auto-Rescan (koin lolos L1 Security yang sempat WAIT_DIP 2 jam terakhir)
-        watchlist_mints = await store.list_watchlist_mints(limit=15)
+        # 1. Tarik Watchlist Auto-Rescan (2 jam) + Graduation Incubator (lulusan DEX 0–8 jam) secara paralel
+        watchlist_mints, incubator_mints = await asyncio.gather(
+            store.list_watchlist_mints(limit=15),
+            store.list_incubator_mints(limit=25),
+        )
+        new_incubator_mints: list[str] = []
 
-        # 2. Jalankan siklus pemindaian Penta-Track (J5 Mega-Hype + J4 Fresh-Grad + J3 Micro + J1 Micro-Cap + J2 Veteran)
+        # 2. Jalankan siklus pemindaian v7.0 (Penta-Track + Real Money Guard + Graduation Incubator)
         results, feed_notes = await run_scan_cycle(
-            client, cfg, max_stage2=12, watchlist_mints=watchlist_mints
+            client,
+            cfg,
+            max_stage2=12,
+            watchlist_mints=watchlist_mints,
+            incubator_mints=incubator_mints,
+            new_incubator_out=new_incubator_mints,
         )
         ready = [r for r in results if r.verdict == "ENTRY_READY"]
         watch = [r for r in results if r.verdict == "WATCH_PULLBACK"]
@@ -79,6 +88,14 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
         for w in watch:
             if w.security.passed:
                 await store.add_watchlist_mint(w.pair.mint, ttl_minutes=120)
+
+        # Simpan lulusan baru DEX yang bersih ke Graduation Incubator 8 jam (tangkap reclaim pasca-dip $SOLCAT/$DAUNTLESS)
+        ready_mints_set = {r.pair.mint for r in ready}
+        incubator_added = 0
+        for im in new_incubator_mints[:10]:
+            if im not in ready_mints_set:
+                await store.add_incubator_mint(im, ttl_minutes=480)
+                incubator_added += 1
 
         for audit in ready:
             alert_kind = (
@@ -113,6 +130,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
                 if sent:
                     alerts_sent += 1
                     await store.remove_watchlist_mint(audit.pair.mint)
+                    await store.remove_incubator_mint(audit.pair.mint)
                     alert_diagnostics.append(
                         {
                             "symbol": audit.pair.symbol,
@@ -165,11 +183,13 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
 
     return {
         "ok": True,
-        "engine_version": "6.3",
+        "engine_version": "7.0",
         "storage_mode": getattr(store, "mode", "sqlite"),
         "telegram_enabled": tg.enabled,
         "telegram_last_error": tg.last_error or None,
         "watchlist_rescanned": len(watchlist_mints),
+        "incubator_rescanned": len(incubator_mints),
+        "incubator_added": incubator_added,
         "audited": len(results),
         "entry_ready": len(ready),
         "mega_hype_ready": len(mega_hype_ready),

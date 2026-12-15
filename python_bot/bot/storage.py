@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 POSITIONS_HASH_KEY = "corridor_desk:v2:positions"
 WATCHLIST_HASH_KEY = "corridor_desk:v2:watchlist"
+INCUBATOR_HASH_KEY = "corridor_desk:v2:incubator"
 ALERT_PREFIX = "corridor_desk:v2:alert:"
 
 
@@ -66,6 +67,14 @@ class PositionStore(Protocol):
     async def list_watchlist_mints(self, limit: int = 15) -> list[str]: ...
 
     async def remove_watchlist_mint(self, mint: str) -> None: ...
+
+    async def add_incubator_mint(
+        self, mint: str, ttl_minutes: int = 480
+    ) -> None: ...
+
+    async def list_incubator_mints(self, limit: int = 25) -> list[str]: ...
+
+    async def remove_incubator_mint(self, mint: str) -> None: ...
 
 
 def validate_upstash_rest_url(raw_url: str) -> Optional[str]:
@@ -314,6 +323,43 @@ class UpstashExitGuardStore:
         if not clean:
             return
         await self._cmd_with_status("HDEL", WATCHLIST_HASH_KEY, clean)
+
+    async def add_incubator_mint(self, mint: str, ttl_minutes: int = 480) -> None:
+        """Simpan koin baru lulus migrasi DEX ke Graduation Incubator (8 jam) agar reclaim pasca-dip tertangkap."""
+        clean = mint.strip()
+        if not is_valid_solana_mint(clean):
+            return
+        expires_sec = int(time.time()) + max(30, ttl_minutes) * 60
+        await self._cmd_with_status("HSET", INCUBATOR_HASH_KEY, clean, str(expires_sec))
+
+    async def list_incubator_mints(self, limit: int = 25) -> list[str]:
+        ok, res = await self._cmd_with_status("HGETALL", INCUBATOR_HASH_KEY)
+        if not ok or not isinstance(res, list):
+            return []
+        now_sec = int(time.time())
+        active: list[tuple[int, str]] = []
+        expired: list[str] = []
+        for i in range(0, len(res) - 1, 2):
+            m = str(res[i]).strip()
+            try:
+                exp = int(res[i + 1])
+            except (TypeError, ValueError):
+                expired.append(m)
+                continue
+            if exp <= now_sec or not is_valid_solana_mint(m):
+                expired.append(m)
+            else:
+                active.append((exp, m))
+        if expired:
+            await self._cmd_with_status("HDEL", INCUBATOR_HASH_KEY, *expired[:30])
+        active.sort(reverse=True)
+        return [m for _, m in active[: max(1, limit)]]
+
+    async def remove_incubator_mint(self, mint: str) -> None:
+        clean = mint.strip()
+        if not clean:
+            return
+        await self._cmd_with_status("HDEL", INCUBATOR_HASH_KEY, clean)
 
 
 class SqliteStoreWrapper(ExitGuardStore):

@@ -97,23 +97,18 @@ async def audit_pair(
         execution = _skipped_execution_result("Dilewati karena ditolak pada Layer 2 Anti-Top.")
         return score_and_finalize(pair, security, anti_top, execution, cfg, structure=None)
 
-    jup_token = None
     holder_sol_balances = None
+    # v7.0 Universal Real Money Guard: tarik RugCheck + Jupiter Token v2 secara paralel untuk SEMUA jalur!
+    rugcheck, jup_token = await asyncio.gather(
+        fetch_rugcheck_report(client, pair.mint, pair=pair, solana_rpc_url=cfg.solana_rpc_url, cfg=cfg),
+        fetch_jupiter_token_v2(client, pair.mint, cfg=cfg),
+    )
     if anti_top.is_fresh_grad_ignition:
-        # v6.3 Jalur 4 (6-Factor Anti-Dump): tarik RugCheck + Jupiter Token v2 paralel, lalu batch RPC saldo SOL Top Holders
-        rugcheck, jup_token = await asyncio.gather(
-            fetch_rugcheck_report(client, pair.mint, pair=pair, solana_rpc_url=cfg.solana_rpc_url, cfg=cfg),
-            fetch_jupiter_token_v2(client, pair.mint, cfg=cfg),
-        )
         top_owners = extract_top_pure_holder_owners(rugcheck, pair=pair, limit=10)
         if len(top_owners) >= 4:
             holder_sol_balances = await fetch_top_holder_sol_balances(
                 client, top_owners, rpc_url=cfg.solana_rpc_url, rpc_urls=cfg.solana_rpc_urls()
             )
-    else:
-        rugcheck = await fetch_rugcheck_report(
-            client, pair.mint, pair=pair, solana_rpc_url=cfg.solana_rpc_url, cfg=cfg
-        )
 
     security = evaluate_security(
         pair,
@@ -172,11 +167,18 @@ async def run_scan_cycle(
     cfg: BotConfig,
     max_stage2: int = 16,
     watchlist_mints: Optional[list[str]] = None,
+    incubator_mints: Optional[list[str]] = None,
+    new_incubator_out: Optional[list[str]] = None,
 ) -> tuple[list[AuditResult], list[str]]:
-    from .config import ORGANIC_FEED_SOURCES
+    from .config import ORGANIC_FEED_SOURCES, VERIFIED_HARD_QUOTE_MINTS
+    from .feeds import BONDING_CURVE_DEX_IDS
 
     candidates, feed_notes = await discover_solana_candidates(
-        client, max_candidates=75, watchlist_mints=watchlist_mints, cfg=cfg
+        client,
+        max_candidates=85,
+        watchlist_mints=watchlist_mints,
+        incubator_mints=incubator_mints,
+        cfg=cfg,
     )
     now_ms = int(time.time() * 1000)
 
@@ -185,8 +187,34 @@ async def run_scan_cycle(
             return 999.0
         return max(0.1, (now_ms - p.pair_created_at_ms) / 60_000.0)
 
+    # v7.0 Graduation Incubator Harvest: rekam koin baru lulus DEX yang bersih agar dipantau ulang hingga 8 jam
+    # (menangkap pola post-dip reclaim seperti $SOLCAT & $DAUNTLESS tepat saat bangun di $22K–$65K!)
+    if new_incubator_out is not None:
+        existing_inc = set(incubator_mints or ())
+        inc_candidates = [
+            p
+            for p in candidates
+            if (
+                p.mint not in existing_inc
+                and p.quote_mint in VERIFIED_HARD_QUOTE_MINTS
+                and p.dex_id.strip().lower() not in BONDING_CURVE_DEX_IDS
+                and (not p.is_boosted)
+                and (p.has_socials or p.has_website)
+                and 8_500.0 <= p.market_cap <= 180_000.0
+                and p.liquidity_usd >= 6_500.0
+                and _age_min(p) <= 240.0
+            )
+        ]
+        inc_candidates.sort(key=lambda p: (p.vol_m5, p.vol_h1), reverse=True)
+        for p in inc_candidates[:12]:
+            new_incubator_out.append(p.mint)
+
     def _candidate_rank(p: PairSnapshot) -> tuple[int, int, int, int, int, float, float]:
-        is_wl = 1 if "watchlist_rescan" in p.feed_sources else 0
+        is_wl = (
+            1
+            if ("watchlist_rescan" in p.feed_sources or "incubator_rescan" in p.feed_sources)
+            else 0
+        )
         non_boosted = 0 if p.is_boosted else 1
         organic_hits = sum(1 for src in p.feed_sources if src in ORGANIC_FEED_SOURCES)
         in_core_corridor = 22_000.0 <= p.market_cap <= 395_000.0 and p.liquidity_usd >= 10_000.0
@@ -197,8 +225,16 @@ async def run_scan_cycle(
         )
         in_corridor = 1 if (in_core_corridor or in_viral_base_d) else 0
         age_m = _age_min(p)
+        is_hv_base_cand = (
+            4.0 <= age_m <= 25.0
+            and 75_000.0 <= p.market_cap <= 155_000.0
+            and p.vol_m5 >= 60_000.0
+            and p.vol_h1 >= 220_000.0
+            and (not p.is_boosted)
+        )
         survived_sniper = 1 if (
             age_m >= cfg.min_pair_age_minutes
+            or is_hv_base_cand
             or (6.0 <= age_m < cfg.min_pair_age_minutes and p.vol_m5 >= 25_000.0 and p.vol_h1 >= 90_000.0)
         ) else 0
         has_live_vol = 1 if (
@@ -210,13 +246,17 @@ async def run_scan_cycle(
                 and p.liquidity_usd >= 9_000.0
                 and (p.has_socials or p.has_website)
                 and (not p.is_boosted)
-                and p.price_change_h24 <= 250.0
+                and p.price_change_h24 <= 500.0
             )
         ) else 0
         early_wave_bonus = (
-            28_000.0
-            if (25_000.0 <= p.market_cap <= 180_000.0 and 6.0 <= age_m <= 180.0 and p.price_change_h24 < 450.0)
-            else 0.0
+            42_000.0
+            if is_hv_base_cand
+            else (
+                28_000.0
+                if (25_000.0 <= p.market_cap <= 180_000.0 and 6.0 <= age_m <= 240.0 and p.price_change_h24 < 500.0)
+                else 0.0
+            )
         )
         community_bonus = 18_000.0 if (p.has_socials or p.has_website) else 0.0
         multi_pool_bonus = 20_000.0 if p.pool_count >= 2 else 0.0
@@ -231,11 +271,8 @@ async def run_scan_cycle(
             p.vol_h1,
         )
 
-    from .feeds import BONDING_CURVE_DEX_IDS
-
     # Jalur 4 (Fresh-Grad Ignition 1–9m) & Jalur 3 (Micro-Scalp >=10m, $20K–$42K → TP $70K):
-    # Fresh-Grad (Vol5m >= $15K, usia 1–9m, LP >= $7.2K & >= 22% MC) diprioritaskan paling depan agar $BEAT/$TWO/$Jiew langsung diaudit!
-    # v6.4: Sertakan Early Long-Breath Organic Climber (Vol5m >= $2.5K, LP >= $9K, sosmed terverifikasi, 24h <= +250%) agar $BCAT/$EPEP tertangkap sejak awal!
+    # v7.0: Sertakan Post-Dip Reclaim & Early Long-Breath (Vol5m >= $2.5K, LP >= $9K, sosmed terverifikasi, 24h <= +500%)
     micro_scalp_pool = [
         p
         for p in candidates
@@ -251,7 +288,7 @@ async def run_scan_cycle(
                     p.vol_m5 >= 2_500.0
                     and p.liquidity_usd >= 9_000.0
                     and (p.has_socials or p.has_website)
-                    and p.price_change_h24 <= 250.0
+                    and p.price_change_h24 <= 500.0
                 )
             )
             and p.price_change_m5 >= 1.0
@@ -260,7 +297,7 @@ async def run_scan_cycle(
     micro_scalp_pool.sort(
         key=lambda p: (
             1 if (1.0 <= _age_min(p) < cfg.min_pair_age_minutes and p.vol_m5 >= 15_000.0) else 0,
-            1 if "watchlist_rescan" in p.feed_sources else 0,
+            1 if ("watchlist_rescan" in p.feed_sources or "incubator_rescan" in p.feed_sources) else 0,
             1 if (p.has_socials or p.has_website) else 0,
             round(p.vol_m5 / max(1.0, p.market_cap), 3),
             round(p.vol_h1 / max(1.0, p.market_cap), 3),

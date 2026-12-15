@@ -418,13 +418,14 @@ async def discover_solana_candidates(
     max_candidates: int = 100,
     watchlist_mints: Optional[list[str]] = None,
     cfg: Optional[BotConfig] = None,
+    incubator_mints: Optional[list[str]] = None,
 ) -> tuple[list[PairSnapshot], list[str]]:
     """
-    Kumpulkan kandidat 100% ORGANIK dari 15 sumber utama + Watchlist Auto-Rescan (v6.3 Penta-Track):
-      - Watchlist Auto-Rescan: koin berkualitas yang sebelumnya WAIT_DIP dipantau ulang hingga 2 jam
+    Kumpulkan kandidat 100% ORGANIK (v7.0 Graduation Incubator + 17 Feed):
+      - Watchlist Auto-Rescan (WAIT_DIP lolos L1, 2 jam) & Graduation Incubator (lulusan DEX 0–8 jam)
       - GeckoTerminal 5m (p1 & p2), 1h (p1 & p2), 6h, 24h
-      - DexScreener PumpSwap, Meteora, Raydium, CTO, Token Profiles
-      - Jupiter Organic 5m/1h & Trending 5m/24h (dengan multi-host failover otomatis)
+      - DexScreener PumpSwap, Meteora, Raydium, Etchy/WBTC, CTO, Token Profiles
+      - Jupiter Recent Graduations, Organic 5m/1h & Trending 5m/24h (multi-host failover otomatis)
     """
     dex_bases = cfg.dexscreener_base_urls() if cfg is not None else ("https://api.dexscreener.com",)
     gt_bases = cfg.geckoterminal_base_urls() if cfg is not None else ("https://api.geckoterminal.com",)
@@ -438,6 +439,7 @@ async def discover_solana_candidates(
         ("dex_etch", dex_bases, "/latest/dex/search?q=ETCH", ""),
         ("dex_community_takeovers", dex_bases, "/community-takeovers/latest/v1", ""),
         ("dex_token_profiles", dex_bases, "/token-profiles/latest/v1", ""),
+        ("jup_recent_grad", jup_bases, "/tokens/v2/recent", jup_key),
         ("jup_organic_5m", jup_bases, "/tokens/v2/toporganicscore/5m?limit=50", jup_key),
         ("jup_trending_5m", jup_bases, "/tokens/v2/toptrending/5m?limit=50", jup_key),
         ("jup_organic_1h", jup_bases, "/tokens/v2/toporganicscore/1h?limit=50", jup_key),
@@ -470,6 +472,15 @@ async def discover_solana_candidates(
             if len(sources_map) > before or (wm.strip() in sources_map and "watchlist_rescan" in sources_map[wm.strip()]):
                 wl_added += 1
         notes.append(f"watchlist_rescan:{wl_added}")
+
+    if incubator_mints:
+        inc_added = 0
+        for im in incubator_mints[:25]:
+            before = len(sources_map)
+            add_mint(im, "incubator_rescan")
+            if len(sources_map) > before or (im.strip() in sources_map and "incubator_rescan" in sources_map[im.strip()]):
+                inc_added += 1
+        notes.append(f"incubator_rescan:{inc_added}")
 
     for key, payload in (
         ("gecko_trending_5m", gt_5m),
@@ -516,6 +527,19 @@ async def discover_solana_candidates(
                     sol_seen += 1
                     if sol_seen >= 20:
                         break
+        elif key == "jup_recent_grad" and isinstance(payload, list):
+            jup_recent_added = 0
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                mc_val = _safe_float(item.get("mcap"))
+                liq_val = _safe_float(item.get("liquidity"))
+                is_grad = bool(item.get("graduatedPool")) or liq_val >= 6_500.0
+                if is_grad and 8_500.0 <= mc_val <= 1_500_000.0:
+                    add_mint(str(item.get("id") or ""), key)
+                    jup_recent_added += 1
+                    if jup_recent_added >= 20:
+                        break
         elif key in {"jup_organic_5m", "jup_trending_5m", "jup_organic_1h", "jup_trending_24h"} and isinstance(payload, list):
             jup_added = 0
             for item in payload:
@@ -532,15 +556,16 @@ async def discover_solana_candidates(
         after = sum(1 for s in sources_map.values() if key in s)
         notes.append(f"{key}:{after - before}")
 
-    # Prioritaskan Watchlist Rescan + multi-feed ORGANIK + Jupiter 5m organik/trending + profil/CTO baru
+    # Prioritaskan Watchlist & Graduation Incubator + multi-feed ORGANIK + Jupiter 5m organik/recent
     def _mint_priority(m: str) -> tuple[int, int, int]:
         srcs = sources_map[m]
-        wl_bonus = 1 if "watchlist_rescan" in srcs else 0
+        wl_bonus = 1 if ("watchlist_rescan" in srcs or "incubator_rescan" in srcs) else 0
         organic_cnt = sum(1 for s in srcs if s in ORGANIC_FEED_SOURCES)
         primary_early_bonus = (
             1
             if (
-                "jup_organic_5m" in srcs
+                "jup_recent_grad" in srcs
+                or "jup_organic_5m" in srcs
                 or "jup_trending_5m" in srcs
                 or "jup_organic_1h" in srcs
                 or "jup_trending_24h" in srcs
@@ -561,7 +586,7 @@ async def discover_solana_candidates(
     pairs = list(batch.values())
     pairs.sort(
         key=lambda p: (
-            1 if "watchlist_rescan" in p.feed_sources else 0,
+            1 if ("watchlist_rescan" in p.feed_sources or "incubator_rescan" in p.feed_sources) else 0,
             0 if p.is_boosted else 1,
             1 if (p.has_socials or p.has_website) else 0,
             sum(1 for s in p.feed_sources if s in ORGANIC_FEED_SOURCES),

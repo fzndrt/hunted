@@ -311,6 +311,63 @@ def evaluate_anti_top(
             corridor.label if corridor else classify_red_zone_label(projected_entry_mc, age_minutes=age_minutes)
         )
 
+    # v7.0 Post-Dip Reclaim ($SOLCAT & $DAUNTLESS pattern: lulus -> dump ke $8K–$14K -> tidur 30m–6j -> reclaim $20K–$78K):
+    # Menghentikan false-veto "1h +150%..+380%" pada koin yang baru bangkit dari dip pasca-lulus, sambil tetap wajib
+    # non-boosted, komunitas terverifikasi, LP tebal, akselerasi volume >= 1.35x, tiket >= $30/tx, & Real Money Guard di L1!
+    is_post_dip_reclaim = (
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
+        and (not is_fresh_grad_ignition)
+        and (not is_bonding_curve_dex)
+        and age_minutes >= 30.0
+        and 20_000.0 <= spot_mc <= 78_000.0
+        and (not pair.is_boosted)
+        and (pair.has_socials or pair.has_website)
+        and liq_usd >= 9_000.0
+        and liq_mc_ratio_pct >= 20.0
+        and 1.5 <= p_m5 <= 45.0
+        and 15.0 <= p_h1 <= 380.0
+        and p_h6 <= 420.0
+        and p_h24 <= 500.0
+        and pair.vol_m5 >= 2_500.0
+        and vol_m5_accel_ratio >= 1.35
+        and pair.vol_h1 >= 15_000.0
+        and turnover_h1_ratio >= 0.35
+        and buy_ratio_5m >= 56.0
+        and buy_ratio_1h >= 54.0
+        and (age_minutes < 360.0 or buy_ratio_6h >= 50.0)
+        and avg_ticket_5m >= 30.0
+        and (tx_1h == 0 or avg_ticket_1h >= 24.0)
+        and tx_5m >= 10
+    )
+
+    # v7.0 High-Velocity Base Consolidation ($HAMX pattern: lulus $23K -> base padat 4–25m di $75K–$155K sebelum meledak $1M+):
+    # Wajib non-boosted, komunitas terverifikasi, arus uang raksasa (Vol5m >= $60K, Vol1h >= $220K, >= $35/tx, >= 200 tx/5m),
+    # konsolidasi rapi (-4.5% <= 5m <= +22%) di atas VWAP, dan terverifikasi Real Money Net Inflow di Layer 1!
+    is_high_vel_base = (
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
+        and (not is_any_micro)
+        and (not is_bonding_curve_dex)
+        and 4.0 <= age_minutes <= 25.0
+        and 75_000.0 <= spot_mc <= 155_000.0
+        and (not pair.is_boosted)
+        and (pair.has_socials or pair.has_website)
+        and liq_usd >= 16_000.0
+        and liq_mc_ratio_pct >= 14.0
+        and pair.vol_m5 >= 60_000.0
+        and pair.vol_h1 >= 220_000.0
+        and turnover_h1_ratio >= 1.80
+        and avg_ticket_5m >= 35.0
+        and tx_5m >= 200
+        and buy_ratio_5m >= 54.0
+        and buy_ratio_1h >= 54.0
+        and -4.5 <= p_m5 <= 22.0
+        and p_h1 <= 480.0
+        and p_h6 <= 550.0
+        and p_h24 <= 600.0
+    )
+
     if corridor and corridor_ok:
         if is_mega_hype_conviction:
             mega_ceiling = min(corridor.ceiling_mc, projected_entry_mc * 1.80)
@@ -328,8 +385,13 @@ def evaluate_anti_top(
                 else 0.0
             )
         else:
+            effective_ceiling = (
+                max(corridor.ceiling_mc, 310_000.0)
+                if (is_high_vel_base and projected_entry_mc >= 120_000.0)
+                else corridor.ceiling_mc
+            )
             net_headroom_pct = (
-                (corridor.ceiling_mc - projected_entry_mc) / projected_entry_mc * 100.0
+                (effective_ceiling - projected_entry_mc) / projected_entry_mc * 100.0
                 if projected_entry_mc > 0
                 else 0.0
             )
@@ -411,13 +473,18 @@ def evaluate_anti_top(
         )
     )
 
-    # 2b. Survival Age Guard (v6.1: >= 10m normal | 6–9m Early Fast-Track J1 | 1–9m Fresh-Grad Ignition J4!)
-    age_ok = age_minutes >= cfg.min_pair_age_minutes or is_hyper_viral_fasttrack or is_fresh_grad_ignition
+    # 2b. Survival Age Guard (v7.0: >= 10m normal | 4–25m High-Vel Base J1 | 6–9m Early Fast-Track J1 | 1–9m Fresh-Grad J4!)
+    age_ok = (
+        age_minutes >= cfg.min_pair_age_minutes
+        or is_hyper_viral_fasttrack
+        or is_fresh_grad_ignition
+        or is_high_vel_base
+    )
     checks.append(
         GateCheck(
             id="survival_age",
             layer="ANTI_TOP",
-            label="Usia Bertahan Pasca-Migrasi (Early-Wave >=10m / J4 Fresh-Grad 1–9m)",
+            label="Usia Bertahan Pasca-Migrasi (Early-Wave >=10m / High-Vel Base / J4 Fresh-Grad)",
             passed=age_ok,
             severity="PASS" if age_ok else "WAIT_DIP",
             actual=(
@@ -425,20 +492,28 @@ def evaluate_anti_top(
                 + (
                     " (J4 FRESH-GRAD IGNITION)"
                     if is_fresh_grad_ignition
-                    else (" (EARLY FAST-TRACK)" if is_hyper_viral_fasttrack else "")
+                    else (
+                        " (HIGH-VEL BASE)"
+                        if is_high_vel_base
+                        else (" (EARLY FAST-TRACK)" if is_hyper_viral_fasttrack else "")
+                    )
                 )
             ),
-            threshold=f">= {cfg.min_pair_age_minutes:.0f}m (atau 1–9m J4 Fresh-Grad / 6–9m J1 Fast-Track)",
+            threshold=f">= {cfg.min_pair_age_minutes:.0f}m (atau 4–25m High-Vel Base / 1–9m J4 Fresh-Grad / 6–9m Fast-Track)",
             detail=(
                 f"Jalur 4 Fresh-Grad Ignition aktif ({age_minutes:.0f}m pasca-lulus, Vol5m ${pair.vol_m5:,.0f}, Turn5m {vol_m5_turnover_ratio:.2f}x) — wajib LP Lock>=90%, RC<=5, Dev<=1%, >=180H di L1."
                 if is_fresh_grad_ignition
                 else (
-                    f"Jalur Cepat Early Fast-Track aktif ({age_minutes:.0f}m, Vol5m ${pair.vol_m5:,.0f}, Vol1h ${pair.vol_h1:,.0f}) — wajib >=400H & 0 risks di L1."
-                    if is_hyper_viral_fasttrack
+                    f"High-Velocity Base aktif ({age_minutes:.0f}m, Vol5m ${pair.vol_m5:,.0f}, Vol1h ${pair.vol_h1:,.0f}, ${avg_ticket_5m:.0f}/tx) — konsolidasi arus uang raksasa."
+                    if is_high_vel_base
                     else (
-                        f"Sudah bertahan {age_minutes:.0f} menit pasca-migrasi (lolos dump sniper awal & masih fase early-wave)."
-                        if age_ok
-                        else f"Terlalu baru ({age_minutes:.0f}m < {cfg.min_pair_age_minutes:.0f}m) — tunggu lolos dump sniper atau syarat J4 Fresh-Grad (Vol5m >= $15K)."
+                        f"Jalur Cepat Early Fast-Track aktif ({age_minutes:.0f}m, Vol5m ${pair.vol_m5:,.0f}, Vol1h ${pair.vol_h1:,.0f}) — wajib >=400H & 0 risks di L1."
+                        if is_hyper_viral_fasttrack
+                        else (
+                            f"Sudah bertahan {age_minutes:.0f} menit pasca-migrasi (lolos dump sniper awal & masih fase early-wave)."
+                            if age_ok
+                            else f"Terlalu baru ({age_minutes:.0f}m < {cfg.min_pair_age_minutes:.0f}m) — tunggu lolos dump sniper atau syarat J4 Fresh-Grad (Vol5m >= $15K)."
+                        )
                     )
                 )
             ),
@@ -466,12 +541,20 @@ def evaluate_anti_top(
                 185.0
                 if is_fresh_grad_ignition
                 else (
-                    140.0
-                    if is_micro_scalp
+                    480.0
+                    if is_high_vel_base
                     else (
-                        cfg.max_h1_change_pct
-                        if is_proven_runner
-                        else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                        380.0
+                        if is_post_dip_reclaim
+                        else (
+                            140.0
+                            if is_micro_scalp
+                            else (
+                                cfg.max_h1_change_pct
+                                if is_proven_runner
+                                else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                            )
+                        )
                     )
                 )
             )
@@ -486,16 +569,25 @@ def evaluate_anti_top(
             else (
                 135.0
                 if is_fresh_grad_ignition
-                else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+                else (
+                    45.0
+                    if is_post_dip_reclaim
+                    else (
+                        22.0
+                        if is_high_vel_base
+                        else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+                    )
+                )
             )
         )
     )
 
-    # v6.2 Anti-Falling-Knife:
+    # v7.0 Anti-Falling-Knife:
     # - Jalur 5 Mega-Hype Conviction ($850K–$150M): WAJIB hijau terkendali 5m [+0.5%..+18%], 1h [-5%..+65%]
     # - Jalur 4 Fresh-Grad Ignition ($20K–$42K, 1–9m): WAJIB dorongan hijau aktif 5m [+1.5%..+135%], 1h [-15%..+185%]
     # - Jalur 3 Micro-Scalp ($20K–$42K, >=10m): WAJIB pantulan hijau aktif 5m [+1.5%..+20%], 1h [-10%..+140%]
     # - Jalur 2 Veteran Swing: WAJIB aktif hijau terkendali (5m [+0.8%..+12%], 1h [+2.0%..+28%])
+    # - High-Vel Base ($75K–$155K, 4–25m, Vol5m>=$60K): konsolidasi ketat [-4.5%..+22%] di atas VWAP
     # - Koin biasa: WAJIB 5m >= 0.0% & 1h >= -2.0% (dilarang beli candle merah yang mulai turun!)
     viral_mild_pullback_allowed = (
         (not is_mega_hype_conviction)
@@ -516,6 +608,12 @@ def evaluate_anti_top(
     elif is_fresh_grad_ignition:
         m5_floor = 1.5
         h1_floor = -15.0
+    elif is_high_vel_base:
+        m5_floor = -4.5
+        h1_floor = 0.0
+    elif is_post_dip_reclaim:
+        m5_floor = 1.5
+        h1_floor = 15.0
     elif is_micro_scalp:
         m5_floor = 1.5
         h1_floor = -10.0
@@ -549,11 +647,16 @@ def evaluate_anti_top(
     m5_falling = p_m5 < m5_floor
     h1_falling = p_h1 < h1_floor
     m5_too_hot = p_m5 > effective_max_m5
-    # Kunci v5.5/v6.0: viral bypass hanya untuk Jalur 1 (nol overlap dgn Jalur 2, 3, maupun 4!)
+    # Kunci v5.5/v7.0: viral bypass hanya untuk Jalur 1 (nol overlap dgn Jalur 2, 3, maupun 4!)
     viral_h1_cap_ok = (not is_veteran_swing) and (not is_any_micro) and (
-        is_mega_viral_flow or (is_viral_velocity and p_h1 <= 420.0)
+        is_mega_viral_flow or is_high_vel_base or (is_viral_velocity and p_h1 <= 420.0)
     )
-    h1_too_hot = (p_h1 > effective_max_h1) and (not viral_h1_cap_ok) and (not is_corridor_a_revival)
+    h1_too_hot = (
+        (p_h1 > effective_max_h1)
+        and (not viral_h1_cap_ok)
+        and (not is_corridor_a_revival)
+        and (not is_post_dip_reclaim)
+    )
     parabolic_ok = (not m5_falling) and (not h1_falling) and (not m5_too_hot) and (not h1_too_hot)
 
     if parabolic_ok and is_viral_velocity and p_h1 > effective_max_h1:
@@ -690,6 +793,10 @@ def evaluate_anti_top(
         req_vol_m5 = 15_000.0
         req_vol_h1 = 15_000.0
         req_turnover_h1 = 0.45
+    elif is_post_dip_reclaim:
+        req_vol_m5 = 2_500.0
+        req_vol_h1 = 15_000.0
+        req_turnover_h1 = 0.35
     elif is_micro_scalp and is_early_long_breath:
         req_vol_m5 = 2_500.0
         req_vol_h1 = 15_000.0
@@ -768,7 +875,11 @@ def evaluate_anti_top(
         and turnover_h1_ratio >= 8.0
         and (
             p_h1 < 60.0
-            or (p_m5 < 1.0 and not (is_mega_viral_flow and p_h1 >= 120.0 and p_m5 >= 0.0))
+            or (
+                p_m5 < 1.0
+                and not (is_mega_viral_flow and p_h1 >= 120.0 and p_m5 >= 0.0)
+                and not (is_high_vel_base and p_h1 >= 100.0 and p_m5 >= -4.5)
+            )
         )
     )
     # v5.5 High-MC Single-Pool Fragility Guard: koin intraday >= $165K yang masih 1 pool tunggal tanpa arus whale besar
@@ -851,7 +962,12 @@ def evaluate_anti_top(
     )
 
     # 7. Tekanan Beli Net-Positive (v5: Buyer WAJIB menang >= 52%!) & Anti-Whale-Siphon
-    whale_siphon = pair.buys_m5 >= 12 and buy_ratio_5m >= 62.0 and p_m5 < -0.5
+    whale_siphon = (
+        pair.buys_m5 >= 12
+        and buy_ratio_5m >= 62.0
+        and p_m5 < -0.5
+        and not (is_high_vel_base and p_m5 >= -4.5)
+    )
     whale_absorption = (
         p_m5 >= 3.0
         and pair.vol_m5 >= 15_000.0
@@ -986,6 +1102,7 @@ def evaluate_anti_top(
         and (not corridor_d_qualified)
         and (not is_mega_viral_flow)
         and (not is_corridor_a_revival)
+        and (not is_high_vel_base)
         and (
             (spot_mc >= 135_000.0 and (p_h1 >= 420.0 or p_h6 >= 420.0 or p_h24 >= 420.0))
             or (age_minutes >= 45.0 and (p_h24 >= 550.0 or p_h6 >= 480.0))
@@ -1098,5 +1215,7 @@ def evaluate_anti_top(
         is_micro_scalp=is_micro_scalp,
         is_veteran_swing=is_veteran_swing,
         is_mega_hype_conviction=is_mega_hype_conviction,
+        is_post_dip_reclaim=is_post_dip_reclaim,
+        is_high_vel_base=is_high_vel_base,
         signal_track=signal_track,
     )

@@ -446,11 +446,11 @@ export async function auditSinglePair(
   const isFreshGrad = Boolean(antiTop.metrics.isFreshGradIgnition);
 
   // Run Layer 1 (RugCheck + Fail-Closed Fallback) + Layer 3 (Jupiter dual-size round-trip)
-  // + v6.3 Jalur 4 6-Factor live telemetry (Jupiter Token v2 + GeckoTerminal 1m OHLCV) in parallel
+  // + v7.0 Universal Real Money Guard (Jupiter Token v2 untuk SEMUA jalur) + J4 1m OHLCV in parallel
   const [rugData, execution, jupTokenRaw, freshGrad1mCheck] = await Promise.all([
     fetchRugCheck(mint, pair),
     evaluateExecutionLayer(mint, cfg),
-    isFreshGrad ? fetchJupiterTokenV2Raw(mint) : Promise.resolve(null),
+    fetchJupiterTokenV2Raw(mint),
     isFreshGrad ? evaluateFreshGrad1mStructureCheck(pairAddress) : Promise.resolve(null),
   ]);
 
@@ -632,6 +632,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     jupTrending5m,
     jupOrganic1h,
     jupTrending24h,
+    jupRecentGrad,
   ] = await Promise.all([
     fetchGeckoStaggered(),
     fetchJsonWithTimeout<{ pairs?: DexPairLike[] }>(
@@ -672,6 +673,10 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     ),
     fetchJsonWithTimeout<JupV2Token[]>(
       'https://lite-api.jup.ag/tokens/v2/toptrending/24h?limit=50',
+      3500
+    ),
+    fetchJsonWithTimeout<JupV2Token[]>(
+      'https://lite-api.jup.ag/tokens/v2/recent',
       3500
     ),
   ]);
@@ -768,11 +773,12 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     feedNotes.push(`${label}: ${added} mints`);
   }
 
-  for (const [jupArr, label] of [
-    [jupOrganic5m, 'Jupiter Organic 5m'],
-    [jupTrending5m, 'Jupiter Trending 5m'],
-    [jupOrganic1h, 'Jupiter Organic 1h'],
-    [jupTrending24h, 'Jupiter Trending 24h'],
+  for (const [jupArr, label, minMc, maxMc] of [
+    [jupOrganic5m, 'Jupiter Organic 5m', 18_000, 150_000_000],
+    [jupTrending5m, 'Jupiter Trending 5m', 18_000, 150_000_000],
+    [jupOrganic1h, 'Jupiter Organic 1h', 18_000, 150_000_000],
+    [jupTrending24h, 'Jupiter Trending 24h', 18_000, 150_000_000],
+    [jupRecentGrad, 'Jupiter Recent Graduated', 8_500, 1_500_000],
   ] as const) {
     if (!Array.isArray(jupArr)) {
       feedNotes.push(`${label}: unavailable`);
@@ -784,7 +790,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
       const mc = Number(item?.mcap) || Number(item?.fdv) || 0;
       const liq = Number(item?.liquidity) || 0;
       const hasGrad = Boolean(item?.graduatedPool) || liq >= 7_000;
-      if (!hasGrad || mc < 18_000 || mc > 150_000_000) continue;
+      if (!hasGrad || mc < minMc || mc > maxMc) continue;
       if (isValidSolanaMint(mint) && !VERIFIED_HARD_QUOTE_MINTS[mint]) {
         recordMint(mint, 4);
         added++;

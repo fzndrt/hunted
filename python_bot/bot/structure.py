@@ -226,14 +226,36 @@ def _evaluate_intraday_ohlcv(
         and prev_body_pct > -10.0
         and drawdown_from_peak_pct <= 15.0
     )
-    effective_recent_wick_pct = latest_upper_wick_pct if prev_wick_engulfed else max_recent_wick_pct
-    effective_red_wick_pct = 0.0 if prev_wick_engulfed else max_red_wick_pct
+    # v7.0 High-Velocity Base Early-Wick Absorption ($HAMX pattern: 1 jarum shakeout awal saat launch
+    # tapi harga bertahan rapat di atas/dekat VWAP >= -6% dengan GreenVol4 >= 50% & support utuh)
+    is_high_vel_base_absorption = (
+        anti_top.is_high_vel_base
+        and (not support_broken)
+        and vwap_dev_pct >= -6.0
+        and green_vol_last4_pct >= 50.0
+        and latest_body_pct >= -4.5
+        and latest_upper_wick_pct < 55.0
+    )
+    effective_recent_wick_pct = (
+        latest_upper_wick_pct
+        if (prev_wick_engulfed or is_high_vel_base_absorption)
+        else max_recent_wick_pct
+    )
+    effective_red_wick_pct = (
+        0.0
+        if (prev_wick_engulfed or (is_high_vel_base_absorption and latest_c >= latest_o))
+        else max_red_wick_pct
+    )
 
     wick_veto_hit = (
         (effective_red_wick_pct >= 48.0 and drawdown_from_peak_pct >= 10.0)
         or (effective_recent_wick_pct >= 68.0 and drawdown_from_peak_pct >= 12.0)
         if is_viral_green_absorption
-        else (effective_recent_wick_pct >= 48.0 and drawdown_from_peak_pct >= 10.0)
+        else (
+            (latest_c < latest_o and latest_upper_wick_pct >= 55.0 and drawdown_from_peak_pct >= 15.0)
+            if is_high_vel_base_absorption
+            else (effective_recent_wick_pct >= 48.0 and drawdown_from_peak_pct >= 10.0)
+        )
     )
     # v5.2 Shooting-Star Rejection: jarum penolakan atas raksasa (>=55%) dengan rasio wick:body >=4.5x di area penurunan >=12%
     shooting_star_rejection = (
@@ -245,20 +267,21 @@ def _evaluate_intraday_ohlcv(
     # (dilarang punya jarum penolakan atas >=40% atau sapu Lower-Low dengan body tipis < +8%)
     post_dump_rejection = (
         prev_body_pct <= -10.0
+        and (not is_high_vel_base_absorption)
         and (
             latest_upper_wick_pct >= 40.0
             or (latest_l < prev_l * 0.99 and latest_body_pct < 8.0)
         )
     )
 
-    # Pullback sehat viral boleh hingga -45% HANYA jika reclaim hijau kuat; non-viral dibatasi ketat <= -28%!
-    max_allowed_dd = 45.0 if anti_top.is_viral_velocity else 28.0
+    # Pullback sehat viral / High-Vel Base boleh hingga -45% HANYA jika reclaim/VWAP terjaga; non-viral ketat <= -28%!
+    max_allowed_dd = 45.0 if (anti_top.is_viral_velocity or anti_top.is_high_vel_base) else 28.0
     deep_crash_dump = drawdown_from_peak_pct >= max_allowed_dd
     blowoff_wick_veto = (
         wick_veto_hit
         or shooting_star_rejection
         or post_dump_rejection
-        or (drawdown_from_peak_pct >= 20.0 and latest_body_pct <= -2.5)
+        or (drawdown_from_peak_pct >= 20.0 and latest_body_pct <= -2.5 and (not is_high_vel_base_absorption))
         or (latest_body_pct <= -7.0)
         or deep_crash_dump
     )
@@ -461,6 +484,7 @@ def _evaluate_intraday_ohlcv(
         drawdown_from_peak_pct >= 10.0
         and latest_c < latest_o
         and latest_l < prev_l * 0.995
+        and not (is_high_vel_base_absorption and latest_body_pct > -5.0)
     )
 
     freefall_veto = (

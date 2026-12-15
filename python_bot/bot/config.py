@@ -64,6 +64,8 @@ ALLOWED_EXTERNAL_HOSTS: frozenset[str] = frozenset(
 ORGANIC_FEED_SOURCES: frozenset[str] = frozenset(
     {
         "watchlist_rescan",
+        "incubator_rescan",
+        "jup_recent_grad",
         "jup_organic_5m",
         "jup_trending_5m",
         "jup_organic_1h",

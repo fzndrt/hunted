@@ -1077,7 +1077,7 @@ def evaluate_security(
         )
     )
 
-    # 10. v6.3 JALUR 4 (FRESH_GRAD_IGNITION) — 6-Factor Anti-Dump Shield (Faktor 1, 2, 3, 5, 6; Faktor 4 di Layer 2B 1m OHLCV)
+    # 10. v7.0 Universal 4-Proof Real Money & Organic Orderflow Guard (Jupiter Token v2 untuk SEMUA jalur)
     bundle_insider_pct = round(insider_holders_pct, 2)
     dev_mints_val: Optional[int] = None
     dev_migrations_val: Optional[int] = None
@@ -1087,6 +1087,9 @@ def evaluate_security(
     num_traders_5m_val: Optional[int] = None
     fresh_wallet_cluster_pct_val: Optional[float] = None
     healthy_wallets_count_val: Optional[int] = None
+    net_dollar_inflow_5m_val: Optional[float] = None
+    buy_vol_share_5m_val: Optional[float] = None
+    holder_change_1h_val: Optional[float] = None
     jup_has_socials = bool(
         isinstance(jup_token, dict)
         and (
@@ -1099,6 +1102,131 @@ def evaluate_security(
     social_dna_verified = bool(pair.has_socials or pair.has_website or jup_has_socials)
     fresh_grad_6factor_passed = False
 
+    if isinstance(jup_token, dict) and jup_token:
+        raw_org_all = jup_token.get("organicScore")
+        if isinstance(raw_org_all, (int, float)):
+            organic_score_val = round(float(raw_org_all), 1)
+        stats5m_all = jup_token.get("stats5m") if isinstance(jup_token.get("stats5m"), dict) else {}
+        stats1h_all = jup_token.get("stats1h") if isinstance(jup_token.get("stats1h"), dict) else {}
+        if isinstance(stats5m_all.get("numTraders"), (int, float)):
+            num_traders_5m_val = int(stats5m_all["numTraders"])
+        if isinstance(stats5m_all.get("numOrganicBuyers"), (int, float)):
+            num_organic_buyers_5m_val = int(stats5m_all["numOrganicBuyers"])
+        if isinstance(stats5m_all.get("numNetBuyers"), (int, float)):
+            num_net_buyers_5m_val = int(stats5m_all["numNetBuyers"])
+
+        buy_vol_5m_all = float(stats5m_all.get("buyVolume") or 0.0)
+        sell_vol_5m_all = float(stats5m_all.get("sellVolume") or 0.0)
+        tot_vol_5m_all = buy_vol_5m_all + sell_vol_5m_all
+        if tot_vol_5m_all > 0:
+            net_dollar_inflow_5m_val = round(buy_vol_5m_all - sell_vol_5m_all, 1)
+            buy_vol_share_5m_val = round((buy_vol_5m_all / tot_vol_5m_all) * 100.0, 1)
+
+        buy_vol_1h_all = float(stats1h_all.get("buyVolume") or 0.0)
+        sell_vol_1h_all = float(stats1h_all.get("sellVolume") or 0.0)
+        tot_vol_1h_all = buy_vol_1h_all + sell_vol_1h_all
+        buy_vol_share_1h_val = (
+            round((buy_vol_1h_all / tot_vol_1h_all) * 100.0, 1) if tot_vol_1h_all > 0 else None
+        )
+
+        buy_org_vol_5m_all = (
+            float(stats5m_all["buyOrganicVolume"])
+            if isinstance(stats5m_all.get("buyOrganicVolume"), (int, float))
+            else None
+        )
+        holder_chg_5m_all = (
+            float(stats5m_all["holderChange"])
+            if isinstance(stats5m_all.get("holderChange"), (int, float))
+            else None
+        )
+        holder_chg_1h_all = (
+            float(stats1h_all["holderChange"])
+            if isinstance(stats1h_all.get("holderChange"), (int, float))
+            else None
+        )
+        if holder_chg_1h_all is not None:
+            holder_change_1h_val = round(holder_chg_1h_all, 2)
+
+        if bool(stats5m_all) or bool(stats1h_all) or organic_score_val is not None:
+            min_org_req = 35.0 if (require_veteran_swing or require_mega_hype) else 40.0
+            rm_dollar_5m_ok = not (
+                tot_vol_5m_all >= 1_500.0
+                and buy_vol_share_5m_val is not None
+                and buy_vol_share_5m_val < 51.0
+            )
+            rm_dollar_1h_ok = not (
+                tot_vol_1h_all >= 5_000.0
+                and buy_vol_share_1h_val is not None
+                and buy_vol_share_1h_val < 49.5
+            )
+            rm_org_score_ok = organic_score_val is None or organic_score_val >= min_org_req
+            rm_org_vol_ok = not (
+                buy_vol_5m_all >= 3_000.0
+                and buy_org_vol_5m_all is not None
+                and (buy_org_vol_5m_all / buy_vol_5m_all) < 0.25
+            )
+            rm_net_buyers_ok = num_net_buyers_5m_val is None or num_net_buyers_5m_val > 0
+            rm_holder_growth_ok = not (
+                holder_chg_5m_all is not None
+                and holder_chg_1h_all is not None
+                and holder_chg_5m_all < -0.5
+                and holder_chg_1h_all < -1.0
+            )
+            real_money_ok = (
+                rm_dollar_5m_ok
+                and rm_dollar_1h_ok
+                and rm_org_score_ok
+                and rm_org_vol_ok
+                and rm_net_buyers_ok
+                and rm_holder_growth_ok
+            )
+            rm_reasons: list[str] = []
+            if not rm_dollar_5m_ok:
+                rm_reasons.append(
+                    f"Fake-Click Whale Dump 5m (BuyVol {buy_vol_share_5m_val:.1f}% < 51%, Net ${net_dollar_inflow_5m_val:+,.0f})"
+                )
+            if not rm_dollar_1h_ok:
+                rm_reasons.append(f"Distribusi Dolar 1h (BuyVol1h {buy_vol_share_1h_val:.1f}% < 49.5%)")
+            if not rm_org_score_ok:
+                rm_reasons.append(f"OrganicScore rendah ({organic_score_val:.1f} < {min_org_req:.0f})")
+            if not rm_org_vol_ok:
+                org_pct_5m = (buy_org_vol_5m_all / buy_vol_5m_all * 100.0) if (buy_org_vol_5m_all is not None and buy_vol_5m_all > 0) else 0.0
+                rm_reasons.append(f"Wash-Bot 5m (Volume Organik hanya {org_pct_5m:.0f}% < 25%)")
+            if not rm_net_buyers_ok:
+                rm_reasons.append(f"Net Buyers 5m negatif/nol ({num_net_buyers_5m_val})")
+            if not rm_holder_growth_ok:
+                rm_reasons.append(
+                    f"Holder kabur (5m {holder_chg_5m_all:+.1f}%, 1h {holder_chg_1h_all:+.1f}%)"
+                )
+
+            actual_parts: list[str] = []
+            if buy_vol_share_5m_val is not None and net_dollar_inflow_5m_val is not None:
+                actual_parts.append(f"BuyVol5m {buy_vol_share_5m_val:.0f}% (${net_dollar_inflow_5m_val:+,.0f})")
+            if organic_score_val is not None:
+                actual_parts.append(f"Org {organic_score_val:.0f}")
+            if num_net_buyers_5m_val is not None:
+                actual_parts.append(f"NetBuy {num_net_buyers_5m_val:+d}")
+            if holder_change_1h_val is not None:
+                actual_parts.append(f"HΔ1h {holder_change_1h_val:+.1f}%")
+
+            checks.append(
+                GateCheck(
+                    id="real_money_orderflow",
+                    layer="SECURITY",
+                    label="[v7.0] 4-Bukti Uang Riil & Organik (Jupiter Token v2)",
+                    passed=real_money_ok,
+                    severity="PASS" if real_money_ok else "VETO",
+                    actual=" · ".join(actual_parts) if actual_parts else "Terverifikasi",
+                    threshold=f"BuyVol5m >= 51%, BuyVol1h >= 49.5%, OrgScore >= {min_org_req:.0f}, OrgVol >= 25%, NetBuy > 0, Holder tidak kabur",
+                    detail=(
+                        "Arus dolar riil positif (pembeli organik dominan & bebas wash-bot/whale dump)."
+                        if real_money_ok
+                        else f"DITOLAK (Real Money Guard): {'; '.join(rm_reasons)}."
+                    ),
+                )
+            )
+
+    # 11. v6.3 JALUR 4 (FRESH_GRAD_IGNITION) — 6-Factor Anti-Dump Shield (Faktor 1, 2, 3, 5, 6; Faktor 4 di Layer 2B 1m OHLCV)
     if require_fresh_grad:
         # --- FAKTOR 1: Anti-Jito-Bundle & Insider Cluster ---
         insider_networks = rugcheck_report.get("insiderNetworks") or []
@@ -1380,4 +1508,7 @@ def evaluate_security(
         healthy_wallets_count=healthy_wallets_count_val,
         social_dna_verified=social_dna_verified,
         fresh_grad_6factor_passed=fresh_grad_6factor_passed,
+        net_dollar_inflow_5m_usd=net_dollar_inflow_5m_val,
+        buy_vol_share_5m_pct=buy_vol_share_5m_val,
+        holder_change_1h_pct=holder_change_1h_val,
     )
