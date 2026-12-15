@@ -37,7 +37,7 @@ async def scanner_loop(
     while not stop_event.is_set():
         try:
             watchlist_mints = await store.list_watchlist_mints(limit=15)
-            incubator_mints = await store.list_incubator_mints(limit=25)
+            incubator_mints = await store.list_incubator_mints(limit=35)
             new_incubator: list[str] = []
             results, notes = await run_scan_cycle(
                 client,
@@ -51,16 +51,16 @@ async def scanner_loop(
             for w in watch:
                 if w.security.passed:
                     await store.add_watchlist_mint(w.pair.mint, ttl_minutes=120)
-            for m in new_incubator[:10]:
-                await store.add_incubator_mint(m, ttl_minutes=480)
+            for m in new_incubator[:12]:
+                await store.add_incubator_mint(m, ttl_minutes=1440)
             logger.info(
-                "Scan v7.0 selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | inc=%d (+%d) | feeds=%s",
+                "Scan v7.1 selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | inc=%d (+%d) | feeds=%s",
                 len(results),
                 len(ready),
                 len(watch),
                 len(watchlist_mints),
                 len(incubator_mints),
-                len(new_incubator[:10]),
+                len(new_incubator[:12]),
                 ",".join(notes),
             )
             for audit in ready:

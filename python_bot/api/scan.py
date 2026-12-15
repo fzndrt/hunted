@@ -57,17 +57,17 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
     alert_diagnostics: list[dict] = []
 
     async with httpx.AsyncClient(
-        headers={"User-Agent": "CorridorDeskVercel/7.0"},
+        headers={"User-Agent": "CorridorDeskVercel/7.1"},
         follow_redirects=False,
     ) as client:
-        # 1. Tarik Watchlist Auto-Rescan (2 jam) + Graduation Incubator (lulusan DEX 0–8 jam) secara paralel
+        # 1. Tarik Watchlist Auto-Rescan (2 jam) + Graduation Incubator (lulusan DEX 0–24 jam) secara paralel
         watchlist_mints, incubator_mints = await asyncio.gather(
             store.list_watchlist_mints(limit=15),
-            store.list_incubator_mints(limit=25),
+            store.list_incubator_mints(limit=35),
         )
         new_incubator_mints: list[str] = []
 
-        # 2. Jalankan siklus pemindaian v7.0 (Penta-Track + Real Money Guard + Graduation Incubator)
+        # 2. Jalankan siklus pemindaian v7.1 (Penta-Track + Real Money Guard + Graduation Incubator 24j)
         results, feed_notes = await run_scan_cycle(
             client,
             cfg,
@@ -89,12 +89,12 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
             if w.security.passed:
                 await store.add_watchlist_mint(w.pair.mint, ttl_minutes=120)
 
-        # Simpan lulusan baru DEX yang bersih ke Graduation Incubator 8 jam (tangkap reclaim pasca-dip $SOLCAT/$DAUNTLESS)
+        # Simpan lulusan baru DEX yang bersih ke Graduation Incubator 24 jam (tangkap reclaim & second-wave grind $HAMX/$SOLCAT/$DAUNTLESS)
         ready_mints_set = {r.pair.mint for r in ready}
         incubator_added = 0
-        for im in new_incubator_mints[:10]:
+        for im in new_incubator_mints[:12]:
             if im not in ready_mints_set:
-                await store.add_incubator_mint(im, ttl_minutes=480)
+                await store.add_incubator_mint(im, ttl_minutes=1440)
                 incubator_added += 1
 
         for audit in ready:
@@ -183,7 +183,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
 
     return {
         "ok": True,
-        "engine_version": "7.0",
+        "engine_version": "7.1",
         "storage_mode": getattr(store, "mode", "sqlite"),
         "telegram_enabled": tg.enabled,
         "telegram_last_error": tg.last_error or None,

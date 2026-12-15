@@ -631,6 +631,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     jupOrganic5m,
     jupTrending5m,
     jupOrganic1h,
+    jupOrganic6h,
     jupTrending24h,
     jupRecentGrad,
   ] = await Promise.all([
@@ -669,6 +670,10 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     ),
     fetchJsonWithTimeout<JupV2Token[]>(
       'https://lite-api.jup.ag/tokens/v2/toporganicscore/1h?limit=50',
+      3500
+    ),
+    fetchJsonWithTimeout<JupV2Token[]>(
+      'https://lite-api.jup.ag/tokens/v2/toporganicscore/6h?limit=50',
       3500
     ),
     fetchJsonWithTimeout<JupV2Token[]>(
@@ -777,6 +782,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     [jupOrganic5m, 'Jupiter Organic 5m', 18_000, 150_000_000],
     [jupTrending5m, 'Jupiter Trending 5m', 18_000, 150_000_000],
     [jupOrganic1h, 'Jupiter Organic 1h', 18_000, 150_000_000],
+    [jupOrganic6h, 'Jupiter Organic 6h', 18_000, 150_000_000],
     [jupTrending24h, 'Jupiter Trending 24h', 18_000, 150_000_000],
     [jupRecentGrad, 'Jupiter Recent Graduated', 8_500, 1_500_000],
   ] as const) {

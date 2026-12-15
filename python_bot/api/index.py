@@ -46,8 +46,8 @@ class handler(BaseHTTPRequestHandler):
 
         payload = {
             "service": "smart-money-fomo-radar-v2",
-            "engine_version": "6.3",
-            "architecture": "penta-track + j4-6factor-anti-dump + multi-host-failover",
+            "engine_version": "7.1",
+            "architecture": "penta-track + real-money-guard-v7.1 + incubator-24h + second-wave-grind + multi-host-failover",
             "runtime": "vercel_serverless" if cfg.is_vercel else "python_http",
             "ready": bool(
                 cfg.telegram_bot_token and cfg.telegram_chat_id and cfg.cron_secret

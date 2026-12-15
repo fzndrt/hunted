@@ -35,6 +35,8 @@ def format_early_microcap_alert(audit: AuditResult) -> str:
         title_line = f"🟢 <b>[JALUR 1 · HIGH-VEL BASE] — ${_esc(p.symbol)}</b> (Skor <b>{audit.total_score}/100</b>)"
     elif at.is_post_dip_reclaim:
         title_line = f"🟢 <b>[JALUR 1 · POST-DIP RECLAIM] — ${_esc(p.symbol)}</b> (Skor <b>{audit.total_score}/100</b>)"
+    elif at.is_second_wave_grind:
+        title_line = f"🟢 <b>[JALUR 1 · SECOND-WAVE GRIND] — ${_esc(p.symbol)}</b> (Skor <b>{audit.total_score}/100</b>)"
     elif at.is_corridor_d_viral_base:
         title_line = f"🟢 <b>[JALUR 1 · VIRAL BASE D] — ${_esc(p.symbol)}</b> (Skor <b>{audit.total_score}/100</b>)"
     elif at.is_hyper_viral_fasttrack:

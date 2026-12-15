@@ -4432,6 +4432,248 @@ def test_v70_real_money_guard_incubator_and_hamx_solcat_dauntless_replays() -> N
     asyncio.run(_check_incubator())
 
 
+def test_v71_hamx_second_wave_grind_and_nova_multiday_replays() -> None:
+    """
+    Replay v7.1 (kalibrasi on-chain riil $HAMX pukul 11:25–12:00 WIB & $NOVA Hari 1–4):
+      1) $HAMX Second-Wave Slow Grind di $124K & $139.7K (6h -47%, 24h +496%, Vol5m $5.2K–$6.7K,
+         OrgScore 75 dengan real Axiom/Photon OrgVol 6.2%) -> is_second_wave_grind=True & ENTRY_READY!
+      2) $NOVA Day 1 Breakout ($85K), Day 4 Daily Sleeper Wakeup ($71K, 1h +185%, 6h +188%),
+         & Day 4 Daily Breakout ($145K) dengan OrgScore 70.4 & real OrgVol 5.7% -> ENTRY_READY!
+      3) Pengaman Negatif: pure wash-bot (OrgVol 0.5% meski OrgScore 70), mid-org wash-bot (OrgScore 60 & OrgVol 6%),
+         dan pucuk parabolik (6h +300%, 24h +496% bukan revival) WAJIB HARD VETO!
+    """
+    from dataclasses import replace
+    from bot.models import ExecutionResult, GateCheck
+    from bot.scoring import score_and_finalize
+    from bot.telegram_notifier import format_entry_alert
+
+    cfg = BotConfig()
+    now_ms = 1_797_300_000_000
+    exec_ok = ExecutionResult(
+        passed=True,
+        status="VERIFIED",
+        checks=(
+            GateCheck("jup_01", "EXECUTION", "0.1 SOL", True, "PASS", "1.6%", "<= 4.5%", "ok"),
+            GateCheck("jup_1", "EXECUTION", "1.0 SOL", True, "PASS", "4.4%", "<= 13.5%", "ok"),
+        ),
+        round_trip_loss_01_sol_pct=1.6,
+        depth_loss_1_sol_pct=4.4,
+        buy_impact_01_sol_pct=0.6,
+        sell_impact_01_sol_pct=1.0,
+    )
+
+    # 1. $HAMX 12:00 WIB ($139.7K, usia 7.1j, 6h -47.4%, 24h +496%, Vol5m $5.2K, Vol1h $68.8K, OrgScore 75, OrgVol 6.2%)
+    hamx_1200 = _make_pair(
+        mint="Qs37PWxDELar6hguZk5yo7Tp1rmaPUrxbZ9b2U6pump",
+        pair_address="H9kmtgWJ8h9dJ4SXwfvhYbHMWc9SZmUNRvuRgLuKAPhS",
+        dex_id="pumpswap",
+        symbol="HAMX",
+        name="HAMX",
+        quote_mint=SOL_MINT,
+        quote_symbol="SOL",
+        price_usd=0.00014,
+        market_cap=139_700.0,
+        liquidity_usd=28_600.0,     # 20.5% MC >= 16%
+        vol_m5=5_207.0,             # accel = 5207 / (68804/12) = 0.91x >= 0.85x
+        vol_h1=68_804.0,            # Turn1h = 0.49x >= 0.25x
+        vol_h6=240_000.0,
+        vol_h24=2_450_000.0,
+        buys_m5=84,
+        sells_m5=60,                # 144 tx -> $36.2/tx >= $30, 58.3% buy
+        buys_h1=1_100,
+        sells_h1=810,               # 1910 tx -> $36.0/tx, 57.6% buy
+        buys_h6=3_400,
+        sells_h6=2_700,
+        buys_h24=32_000,
+        sells_h24=25_000,
+        price_change_m5=14.2,
+        price_change_h1=120.4,
+        price_change_h6=-47.4,      # JAUH DI BAWAH 6h lalu -> Revival gelombang ke-2!
+        price_change_h24=496.0,
+        pool_count=1,
+        is_boosted=False,
+        has_socials=True,
+        social_count=1,
+        has_website=True,
+        pair_created_at_ms=now_ms - 420 * 60_000,
+        feed_sources=("incubator_rescan", "jup_organic_6h"),
+    )
+    hamx_rc = _clean_rugcheck()
+    hamx_rc["score_normalised"] = 1
+    hamx_rc["totalHolders"] = 2_298
+    hamx_jup_real = {
+        "organicScore": 75.0,
+        "stats5m": {
+            "buyVolume": 3_150.0,
+            "sellVolume": 2_057.0,          # BuyVol 60.5%, Net +$1,093
+            "buyOrganicVolume": 195.0,      # 6.2% (real Axiom/Photon terminal flow)
+            "numTraders": 90,
+            "numOrganicBuyers": 7,
+            "numNetBuyers": 24,
+            "holderChange": 0.6,
+        },
+        "stats1h": {
+            "buyVolume": 38_000.0,
+            "sellVolume": 30_800.0,         # BuyVol1h 55.2%
+            "holderChange": 1.6,
+        },
+    }
+    at_h12 = evaluate_anti_top(hamx_1200, cfg, now_ms=now_ms)
+    assert at_h12.passed, f"HAMX 12:00 L2A failed: {[c.detail for c in at_h12.checks if not c.passed]}"
+    assert at_h12.is_second_wave_grind is True
+    sec_h12 = evaluate_security(hamx_1200, hamx_rc, now_ms=now_ms, jup_token=hamx_jup_real)
+    assert sec_h12.passed, f"HAMX 12:00 L1 failed: {[c.detail for c in sec_h12.checks if not c.passed]}"
+    audit_h12 = score_and_finalize(hamx_1200, sec_h12, at_h12, exec_ok, cfg)
+    assert audit_h12.verdict == "ENTRY_READY"
+    assert "[JALUR 1 · SECOND-WAVE GRIND]" in format_entry_alert(audit_h12)
+
+    # 2. $NOVA Day 4 Daily Sleeper Wakeup ($71K, usia 72j, 1h +185%, 6h +188%, 24h +150%, OrgScore 70.4, OrgVol 5.7%)
+    nova_day4_wake = _make_pair(
+        mint="AnAL9QQBFE3QiAnVDUXFUSutaNXei4msP6sV1npQpump",
+        pair_address="4DNqigiczGitsusk9pkBZfQnWfV2STZbWLVYHzxpMGPv",
+        dex_id="pumpswap",
+        symbol="NOVA",
+        name="nova popstar",
+        quote_mint=SOL_MINT,
+        quote_symbol="SOL",
+        price_usd=0.000075,
+        market_cap=71_000.0,
+        liquidity_usd=19_200.0,     # 27.0% MC >= 18%
+        vol_m5=4_200.0,
+        vol_h1=30_500.0,
+        vol_h6=38_000.0,
+        vol_h24=68_000.0,
+        buys_m5=39,
+        sells_m5=26,                # 65 tx -> $64.6/tx, 60.0% buy
+        buys_h1=261,
+        sells_h1=189,               # 450 tx -> $67.8/tx, 58.0% buy
+        buys_h6=380,
+        sells_h6=295,
+        buys_h24=650,
+        sells_h24=520,
+        price_change_m5=12.0,
+        price_change_h1=185.0,
+        price_change_h6=188.0,
+        price_change_h24=150.0,
+        pool_count=2,
+        is_boosted=False,
+        has_socials=True,
+        social_count=1,
+        has_website=True,
+        pair_created_at_ms=now_ms - 72 * 60 * 60_000,
+        feed_sources=("jup_organic_6h", "gecko_trending_1h"),
+    )
+    nova_rc = _clean_rugcheck()
+    nova_rc["score_normalised"] = 1
+    nova_rc["totalHolders"] = 932
+    nova_jup_real = {
+        "organicScore": 70.4,
+        "stats5m": {
+            "buyVolume": 3_100.0,
+            "sellVolume": 1_100.0,          # BuyVol 73.8%, Net +$2,000
+            "buyOrganicVolume": 177.0,      # 5.7% real Axiom/Photon flow
+            "numTraders": 42,
+            "numOrganicBuyers": 5,
+            "numNetBuyers": 14,
+            "holderChange": 1.5,
+        },
+        "stats1h": {
+            "buyVolume": 18_500.0,
+            "sellVolume": 12_000.0,         # BuyVol1h 60.7%
+            "holderChange": 8.0,
+        },
+    }
+    at_nova_wake = evaluate_anti_top(nova_day4_wake, cfg, now_ms=now_ms)
+    assert at_nova_wake.passed, f"NOVA Day4 wakeup L2A failed: {[c.detail for c in at_nova_wake.checks if not c.passed]}"
+    sec_nova_wake = evaluate_security(nova_day4_wake, nova_rc, now_ms=now_ms, jup_token=nova_jup_real)
+    assert sec_nova_wake.passed, f"NOVA Day4 wakeup L1 failed: {[c.detail for c in sec_nova_wake.checks if not c.passed]}"
+    audit_nova_wake = score_and_finalize(nova_day4_wake, sec_nova_wake, at_nova_wake, exec_ok, cfg)
+    assert audit_nova_wake.verdict == "ENTRY_READY"
+
+    # 3. $NOVA Day 4 Daily Consolidation Breakout ($145K -> $548K) dengan OrgVol 5.7% & OrgScore 70.4 -> ENTRY_READY!
+    nova_day4_bo = replace(
+        nova_day4_wake,
+        market_cap=145_000.0,
+        liquidity_usd=27_500.0,
+        vol_m5=24_000.0,
+        vol_h1=95_000.0,
+        vol_h6=120_000.0,
+        vol_h24=210_000.0,
+        buys_m5=186,
+        sells_m5=124,
+        buys_h1=640,
+        sells_h1=460,
+        price_change_m5=18.0,
+        price_change_h1=85.0,
+        price_change_h6=115.0,
+        price_change_h24=92.0,
+        pool_count=3,
+        pair_created_at_ms=now_ms - 92 * 60 * 60_000,
+    )
+    nova_jup_bo = {
+        "organicScore": 70.4,
+        "stats5m": {
+            "buyVolume": 15_000.0,
+            "sellVolume": 9_000.0,
+            "buyOrganicVolume": 855.0,      # 5.7%
+            "numTraders": 150,
+            "numOrganicBuyers": 10,
+            "numNetBuyers": 42,
+            "holderChange": 3.0,
+        },
+        "stats1h": {
+            "buyVolume": 58_000.0,
+            "sellVolume": 37_000.0,
+            "holderChange": 12.0,
+        },
+    }
+    at_nova_bo = evaluate_anti_top(nova_day4_bo, cfg, now_ms=now_ms)
+    assert at_nova_bo.passed, f"NOVA Day4 BO L2A failed: {[c.detail for c in at_nova_bo.checks if not c.passed]}"
+    sec_nova_bo = evaluate_security(nova_day4_bo, nova_rc, now_ms=now_ms, jup_token=nova_jup_bo)
+    assert sec_nova_bo.passed, f"NOVA Day4 BO L1 failed: {[c.detail for c in sec_nova_bo.checks if not c.passed]}"
+    audit_nova_bo = score_and_finalize(nova_day4_bo, sec_nova_bo, at_nova_bo, exec_ok, cfg)
+    assert audit_nova_bo.verdict == "ENTRY_READY"
+
+    # 4. Pengaman Negatif: pure wash-bot (< 1.5% meski OrgScore 70), mid-org wash-bot (< 10% saat OrgScore 60),
+    #    dan pucuk parabolik (6h +300%, 24h +496% -> BUKAN second-wave revival!) WAJIB HARD VETO!
+    pure_bot_jup = {
+        "organicScore": 70.0,
+        "stats5m": {
+            "buyVolume": 10_000.0,
+            "sellVolume": 4_000.0,
+            "buyOrganicVolume": 50.0,       # 0.5% < 1.5% -> HARD VETO!
+            "numNetBuyers": 15,
+            "holderChange": 1.0,
+        },
+        "stats1h": {"buyVolume": 30_000.0, "sellVolume": 20_000.0, "holderChange": 2.0},
+    }
+    sec_pure_bot = evaluate_security(hamx_1200, hamx_rc, now_ms=now_ms, jup_token=pure_bot_jup)
+    assert not sec_pure_bot.passed
+    assert any(c.id == "real_money_orderflow" and not c.passed for c in sec_pure_bot.checks)
+
+    mid_org_wash_jup = {
+        "organicScore": 60.0,
+        "stats5m": {
+            "buyVolume": 10_000.0,
+            "sellVolume": 4_000.0,
+            "buyOrganicVolume": 600.0,      # 6.0% < 10.0% saat OrgScore < 65 -> HARD VETO!
+            "numNetBuyers": 15,
+            "holderChange": 1.0,
+        },
+        "stats1h": {"buyVolume": 30_000.0, "sellVolume": 20_000.0, "holderChange": 2.0},
+    }
+    sec_mid_wash = evaluate_security(hamx_1200, hamx_rc, now_ms=now_ms, jup_token=mid_org_wash_jup)
+    assert not sec_mid_wash.passed
+    assert any(c.id == "real_money_orderflow" and not c.passed for c in sec_mid_wash.checks)
+
+    parabolic_fake_second_wave = replace(hamx_1200, price_change_h6=300.0)
+    at_para = evaluate_anti_top(parabolic_fake_second_wave, cfg, now_ms=now_ms)
+    assert at_para.is_second_wave_grind is False
+    assert not at_para.passed
+    assert any(c.id == "pre_ath_extension" and not c.passed for c in at_para.checks)
+
+
+
 
 
 

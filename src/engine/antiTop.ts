@@ -337,6 +337,52 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     pH6 <= 550.0 &&
     pH24 <= 600.0;
 
+  // v7.1 Second-Wave Slow Grind ($HAMX 11:10–12:00 WIB: $75K–$165K, 3–20h, 6h <= +15% revival proof)
+  const isSecondWaveGrind =
+    !isMegaHypeConviction &&
+    !isVeteranSwing &&
+    !isMicroBand &&
+    !isBondingCurveDex &&
+    !isHighVelBase &&
+    ageMinutes >= 180 &&
+    ageMinutes < 1_200 &&
+    spotMc >= 75_000 &&
+    spotMc <= 165_000 &&
+    !isBoosted &&
+    hasCommunityPresence &&
+    liqUsd >= 15_000 &&
+    liqMcRatioPct >= 16.0 &&
+    volM5 >= 4_500 &&
+    volAccelRatio >= 0.85 &&
+    volH1 >= 25_000 &&
+    turnoverH1Ratio >= 0.25 &&
+    pM5 >= 2.0 &&
+    pM5 <= 28.0 &&
+    pH1 >= -12.0 &&
+    pH1 <= 135.0 &&
+    pH6 <= 15.0 &&
+    pH24 <= 550.0 &&
+    buyRatio5mPctEarly >= 55.0 &&
+    buyRatio1hPctEarly >= 54.0 &&
+    avgTicketM5Usd >= 30.0 &&
+    (totalTxH1 === 0 || avgTicketH1Usd >= 24.0) &&
+    totalTxM5 >= 35;
+
+  // v7.1 Daily Sleeper Wakeup ($NOVA Day 4 at $71K): daily coin <= $115K waking up from multi-day base
+  const isDailySleeperWakeup =
+    !isMegaHypeConviction &&
+    !isVeteranSwing &&
+    !isBondingCurveDex &&
+    isDailyCoin &&
+    spotMc <= 115_000 &&
+    !isBoosted &&
+    hasCommunityPresence &&
+    liqUsd >= 12_000 &&
+    liqMcRatioPct >= 18.0 &&
+    pH1 <= 210.0 &&
+    pH6 <= 210.0 &&
+    pH24 <= 240.0;
+
   // 2. Delay-Compensated Projected Entry MC & Remaining Headroom to Next Wall
   const velPctPerSec = Math.max(0, pM5 / 300);
   const accelMult = volAccelRatio >= 1.8 ? 1.35 : volAccelRatio >= 1.3 ? 1.15 : 1.0;
@@ -452,6 +498,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 480.0
     : isPostDipReclaim
     ? 380.0
+    : isSecondWaveGrind
+    ? 135.0
     : isMicroScalp
     ? 140.0
     : isProvenRunner
@@ -467,6 +515,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 135.0
     : isPostDipReclaim
     ? 45.0
+    : isSecondWaveGrind
+    ? 28.0
     : isHighVelBase
     ? 22.0
     : isMicroScalp
@@ -493,6 +543,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? -4.5
     : isPostDipReclaim
     ? 1.5
+    : isSecondWaveGrind
+    ? 2.0
     : isMicroScalp
     ? 1.5
     : isDailyCoin
@@ -510,6 +562,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 0.0
     : isPostDipReclaim
     ? 15.0
+    : isSecondWaveGrind
+    ? -12.0
     : isMicroScalp
     ? -10.0
     : isDailyCoin
@@ -761,6 +815,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 15_000
     : isPostDipReclaim
     ? 2_500
+    : isSecondWaveGrind
+    ? 4_500
     : isMicroScalp && isEarlyLongBreath
     ? 2_500
     : isMicroScalp
@@ -780,6 +836,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 15_000
     : isPostDipReclaim
     ? 15_000
+    : isSecondWaveGrind
+    ? 25_000
     : isMicroScalp && isEarlyLongBreath
     ? 15_000
     : isMicroScalp
@@ -801,6 +859,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 0.45
     : isPostDipReclaim
     ? 0.35
+    : isSecondWaveGrind
+    ? 0.25
     : isMicroScalp && isEarlyLongBreath
     ? 0.4
     : isMicroScalp
@@ -910,6 +970,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !isMegaViralFlow &&
     !isCorridorARevival &&
     !isHighVelBase &&
+    !isSecondWaveGrind &&
     ((spotMc >= 135_000 && (pH1 >= 420 || pH6 >= 420 || pH24 >= 420)) ||
       (ageMinutes >= 45 && (pH24 >= 550 || pH6 >= 480)) ||
       pH24 >= 850 ||
@@ -919,7 +980,12 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   const isNearLocalAth =
     isVeteranOverextended ||
     isMegaHypeOverextended ||
-    (!isVeteranSwing && !isMegaHypeConviction && ageMinutes >= 360 && (pH6 > 160 || pH24 > 260));
+    (!isVeteranSwing &&
+      !isMegaHypeConviction &&
+      !isSecondWaveGrind &&
+      !isDailySleeperWakeup &&
+      ageMinutes >= 360 &&
+      (pH6 > 160 || pH24 > 260));
   const lateAthHardVeto = isExtremeParabolicLate || isIntradayLateNonBase;
   const preAthOk = !isNearLocalAth && !lateAthHardVeto;
   checks.push({
@@ -1038,6 +1104,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
       isMegaHypeConviction,
       isPostDipReclaim,
       isHighVelBase,
+      isSecondWaveGrind,
       signalTrack,
     },
   };

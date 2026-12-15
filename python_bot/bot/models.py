@@ -166,6 +166,7 @@ class AntiTopResult:
     is_mega_hype_conviction: bool = False
     is_post_dip_reclaim: bool = False
     is_high_vel_base: bool = False
+    is_second_wave_grind: bool = False
     signal_track: SignalTrack = "EARLY_MICROCAP"
 
 

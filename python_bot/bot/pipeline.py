@@ -187,8 +187,8 @@ async def run_scan_cycle(
             return 999.0
         return max(0.1, (now_ms - p.pair_created_at_ms) / 60_000.0)
 
-    # v7.0 Graduation Incubator Harvest: rekam koin baru lulus DEX yang bersih agar dipantau ulang hingga 8 jam
-    # (menangkap pola post-dip reclaim seperti $SOLCAT & $DAUNTLESS tepat saat bangun di $22K–$65K!)
+    # v7.1 Graduation Incubator Harvest: rekam koin lulusan DEX bersih (0–12 jam) agar dipantau ulang hingga 24 jam
+    # (menangkap pola post-dip reclaim $SOLCAT/$DAUNTLESS & second-wave slow grind seperti $HAMX!)
     if new_incubator_out is not None:
         existing_inc = set(incubator_mints or ())
         inc_candidates = [
@@ -202,7 +202,7 @@ async def run_scan_cycle(
                 and (p.has_socials or p.has_website)
                 and 8_500.0 <= p.market_cap <= 180_000.0
                 and p.liquidity_usd >= 6_500.0
-                and _age_min(p) <= 240.0
+                and _age_min(p) <= 720.0
             )
         ]
         inc_candidates.sort(key=lambda p: (p.vol_m5, p.vol_h1), reverse=True)

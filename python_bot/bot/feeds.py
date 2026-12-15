@@ -443,6 +443,7 @@ async def discover_solana_candidates(
         ("jup_organic_5m", jup_bases, "/tokens/v2/toporganicscore/5m?limit=50", jup_key),
         ("jup_trending_5m", jup_bases, "/tokens/v2/toptrending/5m?limit=50", jup_key),
         ("jup_organic_1h", jup_bases, "/tokens/v2/toporganicscore/1h?limit=50", jup_key),
+        ("jup_organic_6h", jup_bases, "/tokens/v2/toporganicscore/6h?limit=50", jup_key),
         ("jup_trending_24h", jup_bases, "/tokens/v2/toptrending/24h?limit=50", jup_key),
     ]
 
@@ -475,7 +476,7 @@ async def discover_solana_candidates(
 
     if incubator_mints:
         inc_added = 0
-        for im in incubator_mints[:25]:
+        for im in incubator_mints[:35]:
             before = len(sources_map)
             add_mint(im, "incubator_rescan")
             if len(sources_map) > before or (im.strip() in sources_map and "incubator_rescan" in sources_map[im.strip()]):
@@ -540,7 +541,7 @@ async def discover_solana_candidates(
                     jup_recent_added += 1
                     if jup_recent_added >= 20:
                         break
-        elif key in {"jup_organic_5m", "jup_trending_5m", "jup_organic_1h", "jup_trending_24h"} and isinstance(payload, list):
+        elif key in {"jup_organic_5m", "jup_trending_5m", "jup_organic_1h", "jup_organic_6h", "jup_trending_24h"} and isinstance(payload, list):
             jup_added = 0
             for item in payload:
                 if not isinstance(item, dict):
@@ -556,7 +557,7 @@ async def discover_solana_candidates(
         after = sum(1 for s in sources_map.values() if key in s)
         notes.append(f"{key}:{after - before}")
 
-    # Prioritaskan Watchlist & Graduation Incubator + multi-feed ORGANIK + Jupiter 5m organik/recent
+    # Prioritaskan Watchlist & Graduation Incubator + multi-feed ORGANIK + Jupiter 5m/1h/6h organik/recent
     def _mint_priority(m: str) -> tuple[int, int, int]:
         srcs = sources_map[m]
         wl_bonus = 1 if ("watchlist_rescan" in srcs or "incubator_rescan" in srcs) else 0
@@ -568,6 +569,7 @@ async def discover_solana_candidates(
                 or "jup_organic_5m" in srcs
                 or "jup_trending_5m" in srcs
                 or "jup_organic_1h" in srcs
+                or "jup_organic_6h" in srcs
                 or "jup_trending_24h" in srcs
                 or "gecko_trending_5m" in srcs
                 or "gecko_trending_1h" in srcs

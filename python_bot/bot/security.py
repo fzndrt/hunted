@@ -1160,10 +1160,14 @@ def evaluate_security(
                 and buy_vol_share_1h_val < 49.5
             )
             rm_org_score_ok = organic_score_val is None or organic_score_val >= min_org_req
+            # v7.1 Kalibrasi Axiom/Photon/Trojan: 90%+ trader memecoin asli memakai terminal eksekusi non-UI jup.ag
+            # (contoh riil $HAMX OrgScore 75 dgn OrgVol 6.2%, $NOVA OrgScore 70.4 dgn OrgVol 5.7%).
+            # Saat OrgScore >= 65, hanya veto bot murni (< 1.5%); saat OrgScore < 65, wajib >= 10% OrgVol.
+            min_org_vol_ratio_req = 0.015 if (organic_score_val is not None and organic_score_val >= 65.0) else 0.10
             rm_org_vol_ok = not (
                 buy_vol_5m_all >= 3_000.0
                 and buy_org_vol_5m_all is not None
-                and (buy_org_vol_5m_all / buy_vol_5m_all) < 0.25
+                and (buy_org_vol_5m_all / buy_vol_5m_all) < min_org_vol_ratio_req
             )
             rm_net_buyers_ok = num_net_buyers_5m_val is None or num_net_buyers_5m_val > 0
             rm_holder_growth_ok = not (
@@ -1191,7 +1195,7 @@ def evaluate_security(
                 rm_reasons.append(f"OrganicScore rendah ({organic_score_val:.1f} < {min_org_req:.0f})")
             if not rm_org_vol_ok:
                 org_pct_5m = (buy_org_vol_5m_all / buy_vol_5m_all * 100.0) if (buy_org_vol_5m_all is not None and buy_vol_5m_all > 0) else 0.0
-                rm_reasons.append(f"Wash-Bot 5m (Volume Organik hanya {org_pct_5m:.0f}% < 25%)")
+                rm_reasons.append(f"Wash-Bot 5m (Volume Organik hanya {org_pct_5m:.1f}% < {min_org_vol_ratio_req * 100.0:.1f}%)")
             if not rm_net_buyers_ok:
                 rm_reasons.append(f"Net Buyers 5m negatif/nol ({num_net_buyers_5m_val})")
             if not rm_holder_growth_ok:
@@ -1213,11 +1217,11 @@ def evaluate_security(
                 GateCheck(
                     id="real_money_orderflow",
                     layer="SECURITY",
-                    label="[v7.0] 4-Bukti Uang Riil & Organik (Jupiter Token v2)",
+                    label="[v7.1] 4-Bukti Uang Riil & Organik (Jupiter Token v2)",
                     passed=real_money_ok,
                     severity="PASS" if real_money_ok else "VETO",
                     actual=" · ".join(actual_parts) if actual_parts else "Terverifikasi",
-                    threshold=f"BuyVol5m >= 51%, BuyVol1h >= 49.5%, OrgScore >= {min_org_req:.0f}, OrgVol >= 25%, NetBuy > 0, Holder tidak kabur",
+                    threshold=f"BuyVol5m >= 51%, BuyVol1h >= 49.5%, OrgScore >= {min_org_req:.0f}, OrgVol >= {min_org_vol_ratio_req * 100.0:.1f}%, NetBuy > 0, Holder tidak kabur",
                     detail=(
                         "Arus dolar riil positif (pembeli organik dominan & bebas wash-bot/whale dump)."
                         if real_money_ok
@@ -1375,15 +1379,22 @@ def evaluate_security(
 
             org_score_ok = organic_score_val is None or organic_score_val >= 40.0
             net_buyers_ok = num_net_buyers_5m_val is None or num_net_buyers_5m_val > 0
+            high_org_terminal_flow = organic_score_val is not None and organic_score_val >= 65.0
             org_buyers_ratio_ok = True
             if num_traders_5m_val is not None and num_traders_5m_val >= 20 and num_organic_buyers_5m_val is not None:
-                org_buyers_ratio_ok = (
-                    num_organic_buyers_5m_val >= 12
-                    and (num_organic_buyers_5m_val / max(1, num_traders_5m_val)) >= 0.22
-                )
+                if high_org_terminal_flow:
+                    org_buyers_ratio_ok = (
+                        num_organic_buyers_5m_val >= 5
+                        and (num_organic_buyers_5m_val / max(1, num_traders_5m_val)) >= 0.08
+                    )
+                else:
+                    org_buyers_ratio_ok = (
+                        num_organic_buyers_5m_val >= 12
+                        and (num_organic_buyers_5m_val / max(1, num_traders_5m_val)) >= 0.22
+                    )
             org_vol_ratio_ok = True
             if buy_vol_5m >= 5_000.0 and buy_org_vol_5m is not None:
-                org_vol_ratio_ok = (buy_org_vol_5m / buy_vol_5m) >= 0.35
+                org_vol_ratio_ok = (buy_org_vol_5m / buy_vol_5m) >= (0.03 if high_org_terminal_flow else 0.35)
 
             organic_buyers_ok = org_score_ok and net_buyers_ok and org_buyers_ratio_ok and org_vol_ratio_ok
             checks.append(

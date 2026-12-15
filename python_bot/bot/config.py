@@ -69,6 +69,7 @@ ORGANIC_FEED_SOURCES: frozenset[str] = frozenset(
         "jup_organic_5m",
         "jup_trending_5m",
         "jup_organic_1h",
+        "jup_organic_6h",
         "jup_trending_24h",
         "gecko_trending_5m",
         "gecko_trending_5m_p2",

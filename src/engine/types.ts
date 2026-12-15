@@ -144,6 +144,7 @@ export interface AntiTopResult {
     isMegaHypeConviction?: boolean;
     isPostDipReclaim?: boolean;
     isHighVelBase?: boolean;
+    isSecondWaveGrind?: boolean;
     signalTrack?: SignalTrack;
   };
 }

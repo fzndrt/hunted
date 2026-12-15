@@ -720,10 +720,11 @@ export function evaluateSecurityLayer(
       const rmDollar5mOk = !(totVol5mAll >= 1_500 && buyVolShare5mVal !== null && buyVolShare5mVal < 51);
       const rmDollar1hOk = !(totVol1hAll >= 5_000 && buyVolShare1hVal !== null && buyVolShare1hVal < 49.5);
       const rmOrgScoreOk = organicScoreVal === null || organicScoreVal >= minOrgReq;
+      const minOrgVolRatioReq = organicScoreVal !== null && organicScoreVal >= 65 ? 0.015 : 0.1;
       const rmOrgVolOk = !(
         buyVol5mAll >= 3_000 &&
         buyOrgVol5mAll !== null &&
-        buyOrgVol5mAll / buyVol5mAll < 0.25
+        buyOrgVol5mAll / buyVol5mAll < minOrgVolRatioReq
       );
       const rmNetBuyersOk = numNetBuyers5mVal === null || numNetBuyers5mVal > 0;
       const rmHolderGrowthOk = !(
@@ -754,7 +755,7 @@ export function evaluateSecurityLayer(
       }
       if (!rmOrgVolOk) {
         const orgPct5m = buyOrgVol5mAll !== null && buyVol5mAll > 0 ? (buyOrgVol5mAll / buyVol5mAll) * 100 : 0;
-        rmReasons.push(`Wash-Bot 5m (Volume Organik ${orgPct5m.toFixed(0)}% < 25%)`);
+        rmReasons.push(`Wash-Bot 5m (Volume Organik ${orgPct5m.toFixed(1)}% < ${(minOrgVolRatioReq * 100).toFixed(1)}%)`);
       }
       if (!rmNetBuyersOk) {
         rmReasons.push(`Net Buyers 5m negatif/nol (${numNetBuyers5mVal})`);
@@ -780,11 +781,11 @@ export function evaluateSecurityLayer(
       checks.push({
         id: 'real_money_orderflow',
         layer: 'SECURITY',
-        label: '[v7.0] 4-Bukti Uang Riil & Organik (Jupiter Token v2)',
+        label: '[v7.1] 4-Bukti Uang Riil & Organik (Jupiter Token v2)',
         passed: realMoneyOk,
         severity: 'HARD_VETO',
         actual: actualParts.length > 0 ? actualParts.join(' · ') : 'Terverifikasi',
-        threshold: `BuyVol5m >= 51%, BuyVol1h >= 49.5%, OrgScore >= ${minOrgReq}, OrgVol >= 25%, NetBuy > 0, Holder tidak kabur`,
+        threshold: `BuyVol5m >= 51%, BuyVol1h >= 49.5%, OrgScore >= ${minOrgReq}, OrgVol >= ${(minOrgVolRatioReq * 100).toFixed(1)}%, NetBuy > 0, Holder tidak kabur`,
         detail: realMoneyOk
           ? 'Arus dolar riil positif (pembeli organik dominan & bebas wash-bot/whale dump).'
           : `DITOLAK (Real Money Guard): ${rmReasons.join('; ')}.`,
@@ -925,13 +926,18 @@ export function evaluateSecurityLayer(
 
       const orgScoreOk = organicScoreVal === null || organicScoreVal >= 40;
       const netBuyersOk = numNetBuyers5mVal === null || numNetBuyers5mVal > 0;
+      const highOrgTerminalFlow = organicScoreVal !== null && organicScoreVal >= 65;
       const orgBuyersRatioOk =
         numTraders5mVal === null ||
         numTraders5mVal < 20 ||
         numOrganicBuyers5mVal === null ||
-        (numOrganicBuyers5mVal >= 12 && numOrganicBuyers5mVal / Math.max(1, numTraders5mVal) >= 0.22);
+        (highOrgTerminalFlow
+          ? numOrganicBuyers5mVal >= 5 && numOrganicBuyers5mVal / Math.max(1, numTraders5mVal) >= 0.08
+          : numOrganicBuyers5mVal >= 12 && numOrganicBuyers5mVal / Math.max(1, numTraders5mVal) >= 0.22);
       const orgVolRatioOk =
-        buyVol5m < 5_000 || buyOrgVol5m === null || buyOrgVol5m / buyVol5m >= 0.35;
+        buyVol5m < 5_000 ||
+        buyOrgVol5m === null ||
+        buyOrgVol5m / buyVol5m >= (highOrgTerminalFlow ? 0.03 : 0.35);
 
       const organicBuyersOk = orgScoreOk && netBuyersOk && orgBuyersRatioOk && orgVolRatioOk;
       checks.push({

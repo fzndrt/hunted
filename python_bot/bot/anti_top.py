@@ -368,6 +368,54 @@ def evaluate_anti_top(
         and p_h24 <= 600.0
     )
 
+    # v7.1 Second-Wave Slow Grind ($HAMX 11:10–12:00 WIB pattern: lulus -> spike -> crash -> base -> naik bertahap di $75K–$165K):
+    # Kunci anti-pucuk: wajib 6h <= +15% (harga masih di bawah/setara 6 jam lalu -> bukti revival gelombang ke-2, BUKAN pucuk ATH!),
+    # non-boosted, sosmed/web aktif, LP tebal (>= $15K & >= 16% MC), Vol5m >= $4.5K, Vol1h >= $25K, Turn1h >= 0.25x, Accel >= 0.85x,
+    # tiket riil >= $30/tx, & Real Money Guard positif di Layer 1!
+    is_second_wave_grind = (
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
+        and (not is_any_micro)
+        and (not is_bonding_curve_dex)
+        and (not is_high_vel_base)
+        and 180.0 <= age_minutes < 1_200.0
+        and 75_000.0 <= spot_mc <= 165_000.0
+        and (not pair.is_boosted)
+        and (pair.has_socials or pair.has_website)
+        and liq_usd >= 15_000.0
+        and liq_mc_ratio_pct >= 16.0
+        and pair.vol_m5 >= 4_500.0
+        and vol_m5_accel_ratio >= 0.85
+        and pair.vol_h1 >= 25_000.0
+        and turnover_h1_ratio >= 0.25
+        and 2.0 <= p_m5 <= 28.0
+        and -12.0 <= p_h1 <= 135.0
+        and p_h6 <= 15.0
+        and p_h24 <= 550.0
+        and buy_ratio_5m >= 55.0
+        and buy_ratio_1h >= 54.0
+        and avg_ticket_5m >= 30.0
+        and (tx_1h == 0 or avg_ticket_1h >= 24.0)
+        and tx_5m >= 35
+    )
+
+    # v7.1 Daily Sleeper Wakeup ($NOVA Hari ke-4 03:30 WIB di $71K): koin harian (>= 20 jam) di MC kecil <= $115K
+    # yang baru bangun dari base panjang (1h/6h <= +210%, 24h <= +240%, LP >= 18% MC, non-boosted, sosmed aktif)
+    is_daily_sleeper_wakeup = (
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
+        and (not is_bonding_curve_dex)
+        and is_daily_coin
+        and spot_mc <= 115_000.0
+        and (not pair.is_boosted)
+        and (pair.has_socials or pair.has_website)
+        and liq_usd >= 12_000.0
+        and liq_mc_ratio_pct >= 18.0
+        and p_h1 <= 210.0
+        and p_h6 <= 210.0
+        and p_h24 <= 240.0
+    )
+
     if corridor and corridor_ok:
         if is_mega_hype_conviction:
             mega_ceiling = min(corridor.ceiling_mc, projected_entry_mc * 1.80)
@@ -547,12 +595,16 @@ def evaluate_anti_top(
                         380.0
                         if is_post_dip_reclaim
                         else (
-                            140.0
-                            if is_micro_scalp
+                            135.0
+                            if is_second_wave_grind
                             else (
-                                cfg.max_h1_change_pct
-                                if is_proven_runner
-                                else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                                140.0
+                                if is_micro_scalp
+                                else (
+                                    cfg.max_h1_change_pct
+                                    if is_proven_runner
+                                    else (185.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                                )
                             )
                         )
                     )
@@ -573,9 +625,13 @@ def evaluate_anti_top(
                     45.0
                     if is_post_dip_reclaim
                     else (
-                        22.0
-                        if is_high_vel_base
-                        else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+                        28.0
+                        if is_second_wave_grind
+                        else (
+                            22.0
+                            if is_high_vel_base
+                            else (20.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+                        )
                     )
                 )
             )
@@ -614,6 +670,9 @@ def evaluate_anti_top(
     elif is_post_dip_reclaim:
         m5_floor = 1.5
         h1_floor = 15.0
+    elif is_second_wave_grind:
+        m5_floor = 2.0
+        h1_floor = -12.0
     elif is_micro_scalp:
         m5_floor = 1.5
         h1_floor = -10.0
@@ -797,6 +856,10 @@ def evaluate_anti_top(
         req_vol_m5 = 2_500.0
         req_vol_h1 = 15_000.0
         req_turnover_h1 = 0.35
+    elif is_second_wave_grind:
+        req_vol_m5 = 4_500.0
+        req_vol_h1 = 25_000.0
+        req_turnover_h1 = 0.25
     elif is_micro_scalp and is_early_long_breath:
         req_vol_m5 = 2_500.0
         req_vol_h1 = 15_000.0
@@ -1103,6 +1166,7 @@ def evaluate_anti_top(
         and (not is_mega_viral_flow)
         and (not is_corridor_a_revival)
         and (not is_high_vel_base)
+        and (not is_second_wave_grind)
         and (
             (spot_mc >= 135_000.0 and (p_h1 >= 420.0 or p_h6 >= 420.0 or p_h24 >= 420.0))
             or (age_minutes >= 45.0 and (p_h24 >= 550.0 or p_h6 >= 480.0))
@@ -1114,7 +1178,14 @@ def evaluate_anti_top(
     is_near_local_ath = (
         is_veteran_swing_overextended
         or is_mega_hype_overextended
-        or ((not is_veteran_swing) and (not is_mega_hype_conviction) and age_minutes >= 360.0 and (p_h6 > 160.0 or p_h24 > 260.0))
+        or (
+            (not is_veteran_swing)
+            and (not is_mega_hype_conviction)
+            and (not is_second_wave_grind)
+            and (not is_daily_sleeper_wakeup)
+            and age_minutes >= 360.0
+            and (p_h6 > 160.0 or p_h24 > 260.0)
+        )
     )
     late_ath_hard_veto = is_extreme_parabolic_late or is_intraday_late_non_base
     pre_ath_ok = (not is_near_local_ath) and (not late_ath_hard_veto)
@@ -1217,5 +1288,6 @@ def evaluate_anti_top(
         is_mega_hype_conviction=is_mega_hype_conviction,
         is_post_dip_reclaim=is_post_dip_reclaim,
         is_high_vel_base=is_high_vel_base,
+        is_second_wave_grind=is_second_wave_grind,
         signal_track=signal_track,
     )
