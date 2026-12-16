@@ -5103,3 +5103,292 @@ def test_v80_anti_dump_under_100k_and_diamond_hands_retention() -> None:
     jalur4_spike_trap = replace(jalur4_clean, price_change_m5=72.0)  # > +45% FOMO spike
     at_j4_spike = evaluate_anti_top(jalur4_spike_trap, cfg, now_ms=now_ms)
     assert not at_j4_spike.passed
+
+
+def test_v81_post_grad_reclaim_achi_and_dmr():
+    """
+    v8.1 Regression Test #48 — Forensic Replay of $Achi (04:30Z, $48K -> $628K)
+    & $DMR (19:25Z, $58.9K -> $1.14M) + Strict Negative Guards:
+      1. $Achi @ 04:30Z: Public Launchpad Deployer (845 mints, 41 migrations, 0% dev bag),
+         diffuse 380-wallet transfer hub + clean RugCheck score=1, base breakout (+17.3%,
+         +49% raw vol expansion, Turn1h=5.6x) -> MUST PASS L2A, L1, L2B -> ENTRY_READY.
+      2. $DMR @ 19:25Z: 3 giant retail transfer hubs (212-246W each) + clean RugCheck score=1,
+         post-shakeout (-58% flush) ATH reclaim (+20.8%, +43% raw vol expansion, no socials yet)
+         -> MUST PASS L2A, L1, L2B -> ENTRY_READY.
+      3. Negative #1: Real type="trade" Jito bundle (15% > 12%) -> STILL HARD VETOED!
+      4. Negative #2: Serial scammer (14 mints, 1 migration) & Launchpad deployer holding
+         dev bag (80 mints, 20 migrations, dev=2.5% > 0.5%) -> STILL HARD VETOED!
+      5. Negative #3: Low-volume vertical VWAP chase (+18% above Local15m VWAP with collapsing
+         raw candle volume 3.5K vs 9K) -> STILL VETOED!
+    """
+    from bot.models import ExecutionResult
+    from bot.scoring import score_and_finalize
+    from bot.structure import evaluate_candle_structure
+
+    cfg = BotConfig()
+    now_ms = 1_776_300_000_000
+    clean_rpc_balances = [1.8, 3.2, 2.5, 4.1, 1.4, 2.9, 5.0, 2.1]
+    clean_exec = ExecutionResult(
+        passed=True,
+        status="LIVE",
+        buy_impact_01_sol_pct=0.7,
+        sell_impact_01_sol_pct=0.7,
+        round_trip_loss_01_sol_pct=1.4,
+        depth_loss_1_sol_pct=5.2,
+        checks=[],
+    )
+
+    # --- 1. POSITIVE: $Achi @ 04:30Z ($48,056 MC, age 61m, 5m before +138% leg to $145K -> $628K) ---
+    achi_pair = _make_pair(
+        mint="7vyEg5W8vQhk9fnu6TzXvTfmSncfdiWKjVWFxB4Fpump",
+        symbol="Achi",
+        market_cap=48_056.0,
+        liquidity_usd=21_800.0,
+        vol_m5=8_648.0,
+        vol_h1=268_000.0,          # Turn1h = 5.58x; raw vol_m5_accel = 8.65K / 22.33K = 0.39x
+        vol_h24=268_000.0,
+        buys_m5=48,
+        sells_m5=30,               # 78 tx, 61.5% buy
+        buys_h1=1_220,
+        sells_h1=980,
+        price_change_m5=17.3,
+        price_change_h1=62.0,
+        price_change_h24=62.0,
+        has_socials=True,
+        pair_created_at_ms=now_ms - 61 * 60_000,
+    )
+    achi_rug = {
+        "score": 1,
+        "risks": [],
+        "totalMarketLiquidity": 21_800.0,
+        "totalHolders": 310,
+        "mintAuthority": None,
+        "freezeAuthority": None,
+        "tokenMeta": {"mutable": False},
+        "markets": [{"lp": {"lpLockedPct": 100.0}}],
+        "topHolders": [
+            {"address": f"AchiH{i}", "pct": p, "insider": False}
+            for i, p in enumerate([2.7, 2.3, 2.0, 1.8, 1.6, 1.4, 1.3, 1.1, 1.0, 0.8])
+        ],  # top10 = 16.0%, organic varied distribution, insider_holders = 0%
+        "insiderNetworks": [
+            # Giant 380-wallet diffuse CEX/bot-router transfer hub (0.005%/W) -> excluded
+            {"id": "hub380", "type": "transfer", "size": 380, "tokenAmount": 19_000_000, "currentHolding": 19_000_000},
+            # Micro-dust transfer network (0.12%/W < 0.25%/W) -> excluded
+            {"id": "dust80", "type": "transfer", "size": 80, "tokenAmount": 96_000_000, "currentHolding": 96_000_000},
+            # Concentrated AMM/router transfer cluster (18% <= 25% when clean) -> allowed
+            {"id": "amm12", "type": "transfer", "size": 12, "tokenAmount": 180_000_000, "currentHolding": 180_000_000},
+        ],
+        "token": {"supply": 1_000_000_000, "decimals": 0},
+    }
+    achi_jup = {
+        "id": achi_pair.mint,
+        "holderCount": 310,
+        "organicScore": 78.0,
+        "audit": {
+            "mintAuthorityDisabled": True,
+            "freezeAuthorityDisabled": True,
+            "topHoldersPercentage": 16.0,
+            "devBalancePercentage": 0.0,
+            "devMints": 845,         # Public X/launchpad bot (j7m.io)
+            "devMigrations": 41,     # 41 migrations + 0% dev bag -> exempted!
+            "isSus": False,
+        },
+        "stats5m": {
+            "buyVolume": 5_620.0,
+            "sellVolume": 3_028.0,
+            "buyOrganicVolume": 3_200.0,
+            "numBuys": 48,
+            "numSells": 30,
+            "numBuyers": 40,
+            "numSellers": 22,
+            "numOrganicBuyers": 32,
+            "numTraders": 62,
+            "numNetBuyers": 18,
+            "holderChange": 2.4,
+        },
+        "stats1h": {
+            "buyVolume": 152_000.0,
+            "sellVolume": 116_000.0,
+            "numOrganicBuyers": 240,
+            "numTraders": 490,
+            "numNetBuyers": 92,
+            "holderChange": 18.0,
+        },
+    }
+    achi_candles_5m = [
+        [100.0, 0.000040, 0.000056, 0.000036, 0.000049, 46_000.0],  # launch sniper bar
+        [400.0, 0.000049, 0.000055, 0.000038, 0.000041, 22_000.0],  # early shakeout
+        [700.0, 0.000041, 0.000042, 0.000037, 0.0000385, 6_200.0],  # base 1 (low)
+        [1000.0, 0.0000385, 0.000041, 0.000038, 0.000040, 5_600.0], # base 2 (green)
+        [1300.0, 0.000040, 0.000042, 0.000039, 0.000041, 5_800.0],  # base 3 (higher low green)
+        [1600.0, 0.000041, 0.000049, 0.0000405, 0.00004806, 8_648.0],  # +17.3% expanding breakout (+49% raw vol!)
+    ]
+    achi_candles_1m = [
+        [1500.0, 0.000043, 0.000045, 0.0000425, 0.0000448, 2_200.0],
+        [1560.0, 0.0000448, 0.000047, 0.0000445, 0.0000468, 2_900.0],
+        [1620.0, 0.0000468, 0.000049, 0.0000465, 0.00004806, 3_548.0],
+    ]
+
+    at_achi = evaluate_anti_top(achi_pair, cfg, now_ms=now_ms)
+    assert at_achi.passed, f"$Achi L2A failed: {[c.detail for c in at_achi.checks if not c.passed]}"
+    sec_achi = evaluate_security(
+        achi_pair, achi_rug, now_ms=now_ms, jup_token=achi_jup,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert sec_achi.passed, f"$Achi L1 failed: {[c.detail for c in sec_achi.checks if not c.passed]}"
+    st_achi = evaluate_candle_structure(
+        achi_pair, at_achi, achi_candles_5m, [], cfg, candles_1m=achi_candles_1m
+    )
+    assert st_achi.passed, f"$Achi L2B failed: {[c.detail for c in st_achi.checks if not c.passed]}"
+    res_achi = score_and_finalize(achi_pair, sec_achi, at_achi, clean_exec, cfg, structure=st_achi)
+    assert res_achi.verdict == "ENTRY_READY", f"$Achi verdict={res_achi.verdict}, score={res_achi.total_score}"
+
+    # --- 2. POSITIVE: $DMR @ 19:25Z ($58,904 MC, age 23m, post-shakeout ATH reclaim -> $1.14M) ---
+    dmr_pair = _make_pair(
+        mint="63hc4n3M1wjJCie9Ri1t78971Ky51uH3MBkr1dYBpump",
+        symbol="DMR",
+        market_cap=58_904.0,
+        liquidity_usd=22_400.0,
+        vol_m5=13_720.0,
+        vol_h1=128_000.0,
+        vol_h24=128_000.0,
+        buys_m5=74,
+        sells_m5=42,               # 116 tx, 63.8% buy
+        buys_h1=640,
+        sells_h1=410,
+        price_change_m5=20.8,
+        price_change_h1=135.0,
+        price_change_h24=135.0,
+        has_socials=False,         # No DexScreener socials propagated yet at launch!
+        pair_created_at_ms=now_ms - 23 * 60_000,
+    )
+    dmr_rug = {
+        "score": 1,
+        "risks": [],
+        "totalMarketLiquidity": 22_400.0,
+        "totalHolders": 380,
+        "mintAuthority": None,
+        "freezeAuthority": None,
+        "tokenMeta": {"mutable": False},
+        "markets": [{"lp": {"lpLockedPct": 100.0}}],
+        "topHolders": [
+            {"address": f"DmrH{i}", "pct": p, "insider": False}
+            for i, p in enumerate([3.1, 2.6, 2.2, 2.0, 1.8, 1.6, 1.4, 1.2, 1.1, 1.0])
+        ],  # top10 = 18.0%, organic varied distribution, insider_holders = 0%
+        "insiderNetworks": [
+            # 3 giant retail router transfer hubs (246W, 212W, 245W -> 0.015%-0.028%/W) -> excluded
+            {"id": "dmrHub1", "type": "transfer", "size": 246, "tokenAmount": 68_000_000, "currentHolding": 68_000_000},
+            {"id": "dmrHub2", "type": "transfer", "size": 212, "tokenAmount": 53_000_000, "currentHolding": 53_000_000},
+            {"id": "dmrHub3", "type": "transfer", "size": 245, "tokenAmount": 37_000_000, "currentHolding": 37_000_000},
+            # Tiny 2.45% cluster -> well below 25%
+            {"id": "dmrSmall", "type": "transfer", "size": 4, "tokenAmount": 24_500_000, "currentHolding": 24_500_000},
+        ],
+        "token": {"supply": 1_000_000_000, "decimals": 0},
+    }
+    dmr_jup = {
+        "id": dmr_pair.mint,
+        "holderCount": 380,
+        "organicScore": 81.0,
+        "audit": {
+            "mintAuthorityDisabled": True,
+            "freezeAuthorityDisabled": True,
+            "topHoldersPercentage": 18.0,
+            "devBalancePercentage": 0.0,
+            "devMints": 2,
+            "devMigrations": 2,
+            "isSus": False,
+        },
+        "stats5m": {
+            "buyVolume": 9_100.0,
+            "sellVolume": 4_620.0,
+            "buyOrganicVolume": 5_200.0,
+            "numBuys": 74,
+            "numSells": 42,
+            "numBuyers": 62,
+            "numSellers": 34,
+            "numOrganicBuyers": 44,
+            "numTraders": 88,
+            "numNetBuyers": 24,
+            "holderChange": 4.2,
+        },
+        "stats1h": {
+            "buyVolume": 78_000.0,
+            "sellVolume": 50_000.0,
+            "numOrganicBuyers": 185,
+            "numTraders": 360,
+            "numNetBuyers": 88,
+            "holderChange": 28.0,
+        },
+    }
+    dmr_candles_5m = [
+        [100.0, 0.000025, 0.000060, 0.000023, 0.000052, 47_800.0],  # launch sniper bar #1
+        [400.0, 0.000052, 0.000055, 0.000028, 0.000030, 31_000.0],  # sniper bar #2 / -53% flush
+        [700.0, 0.000030, 0.000035, 0.000025, 0.000033, 10_200.0],  # -58% shakeout bottom
+        [1000.0, 0.000033, 0.000049, 0.000032, 0.0000487, 9_580.0], # reclaim leg 1 (higher low)
+        [1300.0, 0.0000487, 0.0000602, 0.000048, 0.0000589, 13_720.0],  # +20.8% ATH reclaim (+43% raw vol!)
+    ]
+    dmr_candles_1m = [
+        [1500.0, 0.000051, 0.000054, 0.0000505, 0.0000535, 3_600.0],
+        [1560.0, 0.0000535, 0.000057, 0.000053, 0.0000565, 4_500.0],
+        [1620.0, 0.0000565, 0.0000602, 0.000056, 0.0000589, 5_620.0],
+    ]
+
+    at_dmr = evaluate_anti_top(dmr_pair, cfg, now_ms=now_ms)
+    assert at_dmr.passed, f"$DMR L2A failed: {[c.detail for c in at_dmr.checks if not c.passed]}"
+    sec_dmr = evaluate_security(
+        dmr_pair, dmr_rug, now_ms=now_ms, jup_token=dmr_jup,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert sec_dmr.passed, f"$DMR L1 failed: {[c.detail for c in sec_dmr.checks if not c.passed]}"
+    st_dmr = evaluate_candle_structure(
+        dmr_pair, at_dmr, dmr_candles_5m, [], cfg, candles_1m=dmr_candles_1m
+    )
+    assert st_dmr.passed, f"$DMR L2B failed: {[c.detail for c in st_dmr.checks if not c.passed]}"
+    res_dmr = score_and_finalize(dmr_pair, sec_dmr, at_dmr, clean_exec, cfg, structure=st_dmr)
+    assert res_dmr.verdict == "ENTRY_READY", f"$DMR verdict={res_dmr.verdict}, score={res_dmr.total_score}"
+
+    # --- 3. NEGATIVE #1: Real type="trade" Jito bundle (15% > 12%) -> STILL HARD VETOED! ---
+    jito_trade_rug = dict(dmr_rug)
+    jito_trade_rug["insiderNetworks"] = [
+        {"id": "jitoBundle", "type": "trade", "size": 10, "tokenAmount": 150_000_000, "currentHolding": 150_000_000},
+    ]
+    sec_jito = evaluate_security(
+        dmr_pair, jito_trade_rug, now_ms=now_ms, jup_token=dmr_jup,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_jito.passed
+    assert any(c.id == "fresh_grad_bundle_guard" and not c.passed for c in sec_jito.checks)
+
+    # --- 4. NEGATIVE #2: Serial scammer (14 mints, 1 migration) & Launchpad deployer holding bag (2.5%) -> VETO ---
+    scammer_jup = dict(achi_jup)
+    scammer_jup["audit"] = dict(achi_jup["audit"], devMints=14, devMigrations=1, devBalancePercentage=0.0)
+    sec_scam = evaluate_security(
+        achi_pair, achi_rug, now_ms=now_ms, jup_token=scammer_jup,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_scam.passed
+    assert any(c.id == "fresh_grad_dev_reputation" and not c.passed for c in sec_scam.checks)
+
+    bag_launchpad_jup = dict(achi_jup)
+    bag_launchpad_jup["audit"] = dict(achi_jup["audit"], devMints=80, devMigrations=20, devBalancePercentage=2.5)
+    sec_bag_lp = evaluate_security(
+        achi_pair, achi_rug, now_ms=now_ms, jup_token=bag_launchpad_jup,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_bag_lp.passed
+    assert any(c.id == "fresh_grad_dev_reputation" and not c.passed for c in sec_bag_lp.checks)
+
+    # --- 5. NEGATIVE #3: Low-volume vertical VWAP chase (+18% above Local15m VWAP, shrinking raw vol) -> VETO ---
+    candles_lowvol_chase = [
+        [100.0, 0.000040, 0.000042, 0.000039, 0.000041, 10_000.0],
+        [400.0, 0.000041, 0.000042, 0.000040, 0.000041, 9_500.0],
+        [700.0, 0.000041, 0.000042, 0.000040, 0.0000415, 9_000.0],
+        [1000.0, 0.0000415, 0.000051, 0.0000415, 0.000050, 3_500.0],  # collapsing raw vol 3.5K vs 9K!
+    ]
+    st_chase = evaluate_candle_structure(
+        achi_pair, at_achi, candles_lowvol_chase, [], cfg, candles_1m=achi_candles_1m
+    )
+    assert not st_chase.passed
+    assert any(c.id == "anti_chase_vwap_ceiling" and not c.passed for c in st_chase.checks)
+
+

@@ -707,7 +707,25 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   const h6MinBuy = isVeteranSwing || isMegaHypeConviction ? 50.0 : 49.0;
   const h1MinBuy = isFreshGradIgnition || isMicroScalp ? 55.0 : isVeteranSwing ? 53.0 : 52.0;
   const isH6SellBleed = ageMinutes >= 360 && totalTxH6 >= 20 && buyRatio6hPctEarly < h6MinBuy;
-  const minAccelReq = isMicroScalp ? 1.15 : isVeteranSwing || isMegaHypeConviction ? 0.45 : 0.55;
+  const isPostGradBaseBreakout =
+    !isMicroScalp &&
+    !isFreshGradIgnition &&
+    ageMinutes >= 15 &&
+    ageMinutes <= 90 &&
+    spotMc >= 25_000 &&
+    spotMc <= 120_000 &&
+    volM5 >= 7_500 &&
+    totalTxM5 >= 40 &&
+    pM5 >= 5.0 &&
+    buyRatio5mPctEarly >= 55.0 &&
+    turnoverH1Ratio >= 3.5;
+  const minAccelReq = isMicroScalp
+    ? 1.15
+    : isVeteranSwing || isMegaHypeConviction
+    ? 0.45
+    : isPostGradBaseBreakout
+    ? 0.3
+    : 0.55;
   const veteranVolOk = isVeteranSwing && volM5 >= 5_000;
   const megaHypeVolOk = isMegaHypeConviction && volM5 >= 20_000;
   const microScalpVolOk = isMicroScalp && volM5 >= 10_000;

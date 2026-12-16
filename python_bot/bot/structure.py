@@ -334,8 +334,26 @@ def _evaluate_intraday_ohlcv(
         )
     )
 
-    # 2. Deteksi Volume Exhaustion, Weak Double-Top di ATH & Anti-Late-ATH Multi-X Run (v5.1)
-    window_vols = effective_vols[-12:]
+    # 2. Deteksi Volume Exhaustion, Weak Double-Top di ATH & Anti-Late-ATH Multi-X Run (v5.1 + v8.1 Post-Grad Exclusion)
+    raw_last_vol = max(0.0, candles_5m[-1][5])
+    raw_prev_vol = max(0.0, candles_5m[-2][5]) if len(candles_5m) >= 2 else 0.0
+    prev_bar_vol = effective_vols[-2] if len(effective_vols) >= 2 else 0.0
+    is_expanding_green_bar = (
+        latest_c >= latest_o
+        and raw_prev_vol > 0.0
+        and raw_last_vol >= raw_prev_vol * 1.15
+    )
+    # v8.1: Pada koin muda pasca-migrasi (<= 60m, MC < $120K) yang sedang ekspansi volume hijau nyata (>= $8K),
+    # kecualikan 2 bar sniper peluncuran pertama dari peak_candle_vol agar breakout pasca-shakeout (seperti $DMR 19:25Z)
+    # tidak salah divonis "Volume Exhaustion"!
+    exclude_launch_sniper_bars = (
+        anti_top.age_minutes <= 60.0
+        and pair.market_cap < 120_000.0
+        and len(effective_vols) >= 5
+        and is_expanding_green_bar
+        and pair.vol_m5 >= 8_000.0
+    )
+    window_vols = effective_vols[2:][-12:] if exclude_launch_sniper_bars else effective_vols[-12:]
     peak_candle_vol = max(window_vols) if window_vols else 0.0
     peak_vol_idx = window_vols.index(peak_candle_vol) if window_vols else 0
     recent_2_avg_vol = sum(effective_vols[-2:]) / 2.0
@@ -349,7 +367,9 @@ def _evaluate_intraday_ohlcv(
     # v5.1 Weak Double-Top Volume Divergence di ATH (kasus DEXDATA 07:48 WITA: gagal close di atas puncak lama $207.6K & vol anjlok jadi 22%!)
     # Kecualikan breakout baru yang bersih di atas puncak lama dengan ekspansi volume kuat (seperti duk: Close > prior peak & vol_expansion >= 1.5x).
     prior_peak_high = max(highs[:-1]) if len(highs) >= 2 else peak_high
-    clean_expanding_breakout = (latest_c > prior_peak_high) and (vol_expansion >= 1.20) and (latest_c >= latest_o)
+    clean_expanding_breakout = (latest_c > prior_peak_high) and (
+        vol_expansion >= 1.20 or (exclude_launch_sniper_bars and is_expanding_green_bar)
+    ) and (latest_c >= latest_o)
     weak_double_top_ath = (
         len(window_vols) >= 4
         and drawdown_from_peak_pct <= 10.0
@@ -596,10 +616,46 @@ def _evaluate_intraday_ohlcv(
         and higher_low_intact
         and (not support_broken)
     )
+    # v8.1 Clean Base Breakout (< $100K, usia <= 75m): candle hijau kuat (>= +10% body) dengan ekspansi volume nyata >= 1.25x
+    # keluar dari base (seperti $Achi 04:30Z $48K, 5m +17.3%, Vol +49%, Local15m VWAP +15.5% sebelum meledak +138%!).
+    is_clean_base_breakout = (
+        anti_top.age_minutes <= 75.0
+        and pair.market_cap < 100_000.0
+        and pair.vol_m5 >= 8_000.0
+        and anti_top.p_m5 <= 22.0
+        and latest_body_pct >= 10.0
+        and raw_prev_vol > 0.0
+        and raw_last_vol >= raw_prev_vol * 1.25
+        and latest_upper_wick_pct < 46.0
+        and drawdown_from_peak_pct <= 28.0
+        and higher_low_intact
+        and (not support_broken)
+    )
+    # v8.1 Post-Shakeout ATH Reclaim (< $100K, usia <= 45m): koin baru saja lolos flush pasca-migrasi (>= -20% shakeout)
+    # lalu kembali menembus/menempel puncak ATH lama dengan candle hijau bersih, Higher-Low baru & volume ekspansi >= 1.20x (seperti $DMR 19:25Z $58.9K!).
+    reclaim_hl_ok = higher_low_intact or (latest_l > prev_l * 1.02)
+    is_post_shakeout_ath_reclaim = (
+        anti_top.age_minutes <= 45.0
+        and pair.market_cap < 100_000.0
+        and pair.vol_m5 >= 10_000.0
+        and anti_top.p_m5 <= 22.0
+        and max_prior_close_dd_pct >= 20.0
+        and drawdown_from_peak_pct <= 8.0
+        and latest_c >= latest_o
+        and latest_upper_wick_pct <= 22.0
+        and raw_prev_vol > 0.0
+        and raw_last_vol >= raw_prev_vol * 1.20
+        and reclaim_hl_ok
+        and (not support_broken)
+    )
     max_local3_vwap_pct = (
         28.0
         if is_clean_early_ignition
-        else (12.0 if pair.market_cap < 100_000.0 else (16.0 if pair.market_cap < 250_000.0 else 30.0))
+        else (
+            18.0
+            if is_clean_base_breakout
+            else (12.0 if pair.market_cap < 100_000.0 else (16.0 if pair.market_cap < 250_000.0 else 30.0))
+        )
     )
     max_macro_vwap_pct = 42.0 if pair.market_cap < 100_000.0 else (48.0 if pair.market_cap < 250_000.0 else 75.0)
     stalling_high_above_vwap = (
@@ -609,7 +665,7 @@ def _evaluate_intraday_ohlcv(
             or (latest_body_pct < 3.0 and vol_expansion < 0.70)
         )
     )
-    vwap_overextended = (not is_mega_viral_exempt) and (
+    vwap_overextended = (not is_mega_viral_exempt) and (not is_post_shakeout_ath_reclaim) and (
         (recent3_vwap_dev_pct > max_local3_vwap_pct)
         or (vwap_dev_pct > max_macro_vwap_pct and not clean_expanding_breakout and not prev_wick_engulfed)
         or stalling_high_above_vwap

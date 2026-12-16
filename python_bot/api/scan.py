@@ -57,7 +57,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
     alert_diagnostics: list[dict] = []
 
     async with httpx.AsyncClient(
-        headers={"User-Agent": "CorridorDeskVercel/8.0"},
+        headers={"User-Agent": "CorridorDeskVercel/8.1"},
         follow_redirects=False,
     ) as client:
         # 1. Tarik Watchlist Auto-Rescan (2 jam) + Graduation Incubator (lulusan DEX 0–24 jam) secara paralel
@@ -67,11 +67,11 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
         )
         new_incubator_mints: list[str] = []
 
-        # 2. Jalankan siklus pemindaian v8.0 (Anti-Dump <$100K + Universal Syndicate Shield + Diamond-Hands Retention)
+        # 2. Jalankan siklus pemindaian v8.1 (Post-Grad Reclaim + Public Launchpad Exemption + Transfer-Hub Filter + >=8 Intraday Slots)
         results, feed_notes = await run_scan_cycle(
             client,
             cfg,
-            max_stage2=12,
+            max_stage2=14,
             watchlist_mints=watchlist_mints,
             incubator_mints=incubator_mints,
             new_incubator_out=new_incubator_mints,
@@ -183,7 +183,7 @@ async def execute_scan_and_exit_guard(cfg: BotConfig) -> dict:
 
     return {
         "ok": True,
-        "engine_version": "8.0",
+        "engine_version": "8.1",
         "storage_mode": getattr(store, "mode", "sqlite"),
         "telegram_enabled": tg.enabled,
         "telegram_last_error": tg.last_error or None,

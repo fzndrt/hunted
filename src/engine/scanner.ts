@@ -648,36 +648,41 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
 
   // 1. Staggered GeckoTerminal 5m (p1+p2)/1h (p1+p2)/6h + Parallel Organic DexScreener Feeds (10 Feeds, ZERO Paid-Boost Spam!)
   const fetchGeckoStaggered = async () => {
+    const gtNew = await fetchJsonWithTimeout<{ data?: Array<Record<string, unknown>> }>(
+      'https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1',
+      4000
+    );
+    await new Promise((r) => setTimeout(r, 350));
     const gt5m = await fetchJsonWithTimeout<{ data?: Array<Record<string, unknown>> }>(
       'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=1',
       4000
     );
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 350));
     const gt5mP2 = await fetchJsonWithTimeout<{ data?: Array<Record<string, unknown>> }>(
       'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=2',
       4000
     );
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 350));
     const gt1h = await fetchJsonWithTimeout<{ data?: Array<Record<string, unknown>> }>(
       'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=1h&page=1',
       4000
     );
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 350));
     const gt1hP2 = await fetchJsonWithTimeout<{ data?: Array<Record<string, unknown>> }>(
       'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=1h&page=2',
       4000
     );
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 350));
     const gt6h = await fetchJsonWithTimeout<{ data?: Array<Record<string, unknown>> }>(
       'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=6h&page=1',
       4000
     );
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 350));
     const gt24h = await fetchJsonWithTimeout<{ data?: Array<Record<string, unknown>> }>(
       'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=24h&page=1',
       4000
     );
-    return [gt5m, gt5mP2, gt1h, gt1hP2, gt6h, gt24h] as const;
+    return [gtNew, gt5m, gt5mP2, gt1h, gt1hP2, gt6h, gt24h] as const;
   };
 
   type JupV2Token = {
@@ -689,7 +694,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
   };
 
   const [
-    [gt5m, gt5mP2, gt1h, gt1hP2, gt6h, gt24h],
+    [gtNew, gt5m, gt5mP2, gt1h, gt1hP2, gt6h, gt24h],
     dsPump,
     dsMet,
     dsRay,
@@ -698,6 +703,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     dsProfiles,
     jupOrganic5m,
     jupTrending5m,
+    jupTopTraded5m,
     jupOrganic1h,
     jupOrganic6h,
     jupTrending24h,
@@ -734,6 +740,10 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     ),
     fetchJsonWithTimeout<JupV2Token[]>(
       'https://lite-api.jup.ag/tokens/v2/toptrending/5m?limit=50',
+      3500
+    ),
+    fetchJsonWithTimeout<JupV2Token[]>(
+      'https://lite-api.jup.ag/tokens/v2/toptraded/5m?limit=50',
       3500
     ),
     fetchJsonWithTimeout<JupV2Token[]>(
@@ -781,6 +791,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
     feedNotes.push(`${label}: ${added} mints`);
   };
 
+  extractGtMints(gtNew, 'GeckoTerminal New Pools');
   extractGtMints(gt5m, 'GeckoTerminal 5m Trending');
   extractGtMints(gt5mP2, 'GeckoTerminal 5m Page 2');
   extractGtMints(gt1h, 'GeckoTerminal 1h Revival');
@@ -849,6 +860,7 @@ export async function runLiveCleanScan(partialCfg?: Partial<ScanConfig>): Promis
   for (const [jupArr, label, minMc, maxMc] of [
     [jupOrganic5m, 'Jupiter Organic 5m', 18_000, 150_000_000],
     [jupTrending5m, 'Jupiter Trending 5m', 18_000, 150_000_000],
+    [jupTopTraded5m, 'Jupiter TopTraded 5m', 18_000, 150_000_000],
     [jupOrganic1h, 'Jupiter Organic 1h', 18_000, 150_000_000],
     [jupOrganic6h, 'Jupiter Organic 6h', 18_000, 150_000_000],
     [jupTrending24h, 'Jupiter Trending 24h', 18_000, 150_000_000],

@@ -191,8 +191,9 @@ async def run_scan_cycle(
             return 999.0
         return max(0.1, (now_ms - p.pair_created_at_ms) / 60_000.0)
 
-    # v7.1 Graduation Incubator Harvest: rekam koin lulusan DEX bersih (0–12 jam) agar dipantau ulang hingga 24 jam
-    # (menangkap pola post-dip reclaim $SOLCAT/$DAUNTLESS & second-wave slow grind seperti $HAMX!)
+    # v8.1 Graduation Incubator Harvest: rekam koin lulusan DEX bersih (0–12 jam) agar dipantau ulang hingga 24 jam
+    # (menangkap pola post-dip reclaim $SOLCAT/$DAUNTLESS, post-shakeout ATH reclaim $DMR/$Achi & second-wave $HAMX!).
+    # Koin sangat muda (<= 60m) dengan Vol5m >= $8K & LP >= $8.5K tetap direkam meski sosmed DexScreener belum terindeks (mis. $DMR)!
     if new_incubator_out is not None:
         existing_inc = set(incubator_mints or ())
         inc_candidates = [
@@ -203,14 +204,17 @@ async def run_scan_cycle(
                 and p.quote_mint in VERIFIED_HARD_QUOTE_MINTS
                 and p.dex_id.strip().lower() not in BONDING_CURVE_DEX_IDS
                 and (not p.is_boosted)
-                and (p.has_socials or p.has_website)
+                and (
+                    (p.has_socials or p.has_website)
+                    or (_age_min(p) <= 60.0 and p.vol_m5 >= 8_000.0 and p.liquidity_usd >= 8_500.0 and 15_000.0 <= p.market_cap <= 120_000.0)
+                )
                 and 8_500.0 <= p.market_cap <= 180_000.0
                 and p.liquidity_usd >= 6_500.0
                 and _age_min(p) <= 720.0
             )
         ]
         inc_candidates.sort(key=lambda p: (p.vol_m5, p.vol_h1), reverse=True)
-        for p in inc_candidates[:12]:
+        for p in inc_candidates[:14]:
             new_incubator_out.append(p.mint)
 
     def _candidate_rank(p: PairSnapshot) -> tuple[int, int, int, int, int, float, float]:
@@ -383,10 +387,12 @@ async def run_scan_cycle(
     daily_pool.sort(key=_candidate_rank, reverse=True)
     intraday_pool.sort(key=_candidate_rank, reverse=True)
 
-    effective_limit = min(max_stage2, 12) if cfg.is_vercel else max_stage2
-    micro_slots = min(len(micro_scalp_pool), 3)
-    mega_slots = min(len(mega_hype_pool), 2)
-    veteran_slots = min(len(veteran_swing_pool), 2)
+    # v8.1 Slot Priority: cegah kelaparan slot Koridor Intraday J1 ($42K–$450K tempat $Achi & $DMR breakout!).
+    # Vercel effective_limit = 14 -> J4/J3 Micro (2) + J5 Mega (1) + J2 Veteran (1) + Daily (2) = min 8 FULL SLOTS untuk J1 Intraday!
+    effective_limit = min(max_stage2, 14) if cfg.is_vercel else max_stage2
+    micro_slots = min(len(micro_scalp_pool), 2)
+    mega_slots = min(len(mega_hype_pool), 1)
+    veteran_slots = min(len(veteran_swing_pool), 1)
     daily_slots = min(len(daily_pool), 2)
     intraday_slots = max(0, effective_limit - micro_slots - mega_slots - daily_slots - veteran_slots)
 

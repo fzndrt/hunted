@@ -904,7 +904,25 @@ def evaluate_anti_top(
         pair.vol_h1 >= req_vol_h1 and turnover_h1_ratio >= req_turnover_h1
     )
     # Anti-Momentum-Death & Nafas ke $60K+:
-    effective_accel_min = 0.45 if (is_veteran_swing or is_mega_hype_conviction) else (1.15 if is_micro_scalp else cfg.min_vol_m5_accel_ratio)
+    # v8.1 Post-Graduation Launch-Spike Distortion Guard (mis. $Achi 04:30Z $48K Vol5m $8.6K / Vol1h $269K):
+    # Pada usia 15–90m pasca-migrasi, vol_h1 masih menggelembung karena ledakan sniper menit 0–15 (Turn1h >= 3.5x).
+    # Jika koin kembali breakout hijau sehat (5m >= +5%, Vol5m >= $7.5K, >= 40 tx, Buy5m >= 55%), izinkan accel >= 0.30x!
+    is_post_grad_base_breakout = (
+        (not is_micro_scalp)
+        and (not is_fresh_grad_ignition)
+        and 15.0 <= age_minutes <= 90.0
+        and 25_000.0 <= spot_mc <= 120_000.0
+        and pair.vol_m5 >= 7_500.0
+        and tx_5m >= 40
+        and p_m5 >= 5.0
+        and buy_ratio_5m >= 55.0
+        and turnover_h1_ratio >= 3.5
+    )
+    effective_accel_min = (
+        0.45
+        if (is_veteran_swing or is_mega_hype_conviction)
+        else (1.15 if is_micro_scalp else (0.30 if is_post_grad_base_breakout else cfg.min_vol_m5_accel_ratio))
+    )
     veteran_pullback_vol_ok = is_veteran_swing and pair.vol_m5 >= 5_000.0
     mega_hype_vol_ok = is_mega_hype_conviction and pair.vol_m5 >= 20_000.0
     micro_scalp_vol_ok = is_micro_scalp and pair.vol_m5 >= 10_000.0

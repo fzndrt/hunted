@@ -1386,25 +1386,67 @@ def evaluate_security(
                 )
             )
 
-    # 11. v8.0 UNIVERSAL ANTI-SYNDICATE SHIELD (Aktif untuk JALUR 4 DAN SEMUA Koin < $250K: Jalur 3 + Jalur 1!)
+    # 11. v8.1 UNIVERSAL ANTI-SYNDICATE SHIELD (Aktif untuk JALUR 4 DAN SEMUA Koin < $250K: Jalur 3 + Jalur 1!)
     if apply_universal_syndicate_shield:
         # --- FAKTOR 1: Anti-Jito-Bundle & Insider Cluster ---
+        # v8.1 Calibration: RugCheck insiderNetworks bertipe "transfer" berukuran besar (>= 30 dompet dengan rata-rata
+        # < 0.35% per dompet, mis. 246 dompet = 0.028%/dompet pada $DMR atau 380 dompet = 0.005%/dompet pada $Achi)
+        # adalah hub CEX / router bot retail (Axiom/Photon/Trojan/PumpSwap), BUKAN sindikat Jito bundler!
+        # Tetap HARD VETO untuk: topHolders insider=True, jaringan trade/bundle, split-wallet kembar Jito, Bot > 20%,
+        # atau transfer cluster terkonsentrasi yang besar.
         insider_networks = rugcheck_report.get("insiderNetworks") or []
-        insider_networks_count = len(insider_networks) if isinstance(insider_networks, list) else 0
         graph_insiders = int(rugcheck_report.get("graphInsidersDetected") or 0)
-        network_pct_sum = 0.0
+        trade_bundle_pct_sum = 0.0
+        concentrated_transfer_pct_sum = 0.0
+        concentrated_networks_count = 0
         token_supply_raw = float((rugcheck_report.get("token") or {}).get("supply") or 0.0)
         if isinstance(insider_networks, list):
             for net in insider_networks:
                 if not isinstance(net, dict):
                     continue
+                net_pct = 0.0
                 if isinstance(net.get("totalPct"), (int, float)):
-                    network_pct_sum += float(net["totalPct"])
+                    net_pct = float(net["totalPct"])
                 elif isinstance(net.get("pct"), (int, float)):
-                    network_pct_sum += float(net["pct"])
-                elif token_supply_raw > 0 and isinstance(net.get("tokenAmount"), (int, float)):
-                    network_pct_sum += (float(net["tokenAmount"]) / token_supply_raw) * 100.0
-        bundle_insider_pct = round(max(insider_holders_pct, network_pct_sum), 2)
+                    net_pct = float(net["pct"])
+                elif token_supply_raw > 0:
+                    # Prioritaskan currentHolding (kepemilikan aktif saat ini) dibanding tokenAmount historis yang sudah tersebar
+                    cur_hold = net.get("currentHolding")
+                    raw_amt = (
+                        float(cur_hold)
+                        if isinstance(cur_hold, (int, float)) and float(cur_hold) > 0
+                        else float(net.get("tokenAmount") or 0.0)
+                    )
+                    if raw_amt > 0:
+                        net_pct = (raw_amt / token_supply_raw) * 100.0
+                if net_pct <= 0.0:
+                    continue
+                net_type = str(net.get("type") or "").strip().lower()
+                net_size = max(1, int(net.get("size") or net.get("activeAccounts") or 1))
+                per_wallet_pct = net_pct / float(net_size)
+                if net_type == "transfer":
+                    # Abaikan diffuse retail/CEX/router hub (>= 30 dompet & < 0.35%/dompet) serta transfer receh (< 0.25%/dompet)
+                    if (net_size >= 30 and per_wallet_pct < 0.35) or per_wallet_pct < 0.25:
+                        continue
+                    concentrated_transfer_pct_sum += net_pct
+                    concentrated_networks_count += 1
+                else:
+                    # Jaringan trade/bundle/unknown tanpa tipe transfer selalu dihitung penuh sebagai bundler/insider!
+                    trade_bundle_pct_sum += net_pct
+                    concentrated_networks_count += 1
+
+        rc_is_clean_surface = (
+            rc_score is not None
+            and rc_score <= 100
+            and len(risks) == 0
+            and insider_holders_pct == 0.0
+            and top10_pct <= 24.0
+        )
+        # Jika RugCheck bersih total (Score <= 100, 0 risks, 0% topHolders insider, Top10 <= 24%), transfer cluster
+        # bisa berasal dari router/pool internal AMM (seperti $Achi 23.8%); batasnya 25%. Jika ada risk/insider, ketat 12%!
+        max_conc_transfer_allowed = 25.0 if rc_is_clean_surface else 12.0
+        strict_bundle_pct = round(max(insider_holders_pct, trade_bundle_pct_sum), 2)
+        bundle_insider_pct = round(max(strict_bundle_pct, concentrated_transfer_pct_sum), 2)
 
         # Deteksi kluster dompet kembar Jito split-bundle (>= 3 dompet murni dgn % identik ±0.02% dan >= 0.45% masing-masing)
         max_twin_bundle_count = 1
@@ -1431,11 +1473,14 @@ def evaluate_security(
         max_bot_holders_allowed = 20.0
         max_bundle_insider_allowed = 12.0
         bot_holders_bad = bot_holders_pct is not None and bot_holders_pct > max_bot_holders_allowed
+        transfer_cluster_bad = concentrated_transfer_pct_sum > max_conc_transfer_allowed
         graph_cluster_bad = graph_insiders > 0 and (
-            bundle_insider_pct > 8.0 or (insider_networks_count >= 2 and bundle_insider_pct >= 6.0)
+            strict_bundle_pct > 8.0
+            or (not rc_is_clean_surface and concentrated_networks_count >= 2 and concentrated_transfer_pct_sum >= 8.0)
         )
         bundle_ok = (
-            bundle_insider_pct <= max_bundle_insider_allowed
+            strict_bundle_pct <= max_bundle_insider_allowed
+            and (not transfer_cluster_bad)
             and (not graph_cluster_bad)
             and (not twin_bundle_detected)
             and (not bot_holders_bad)
@@ -1448,12 +1493,12 @@ def evaluate_security(
                 passed=bundle_ok,
                 severity="PASS" if bundle_ok else "VETO",
                 actual=(
-                    f"Bundle/Insider {bundle_insider_pct:.1f}% · Twin {max_twin_bundle_count}W"
+                    f"Bundle/Insider {strict_bundle_pct:.1f}% · ConcTrf {concentrated_transfer_pct_sum:.1f}% · Twin {max_twin_bundle_count}W"
                     + (f" · Bot {bot_holders_pct:.0f}%" if bot_holders_pct is not None else "")
                 ),
-                threshold=f"Bundle/Insider <= {max_bundle_insider_allowed:.0f}%, < 3 dompet kembar Jito, Bot <= {max_bot_holders_allowed:.0f}%",
+                threshold=f"Insider/Trade <= {max_bundle_insider_allowed:.0f}%, ConcTrf <= {max_conc_transfer_allowed:.0f}%, < 3 dompet kembar Jito, Bot <= {max_bot_holders_allowed:.0f}%",
                 detail=(
-                    f"Bebas kluster Jito bundler/insider berat ({bundle_insider_pct:.1f}%)."
+                    f"Bebas kluster Jito bundler/insider berat (Insider {strict_bundle_pct:.1f}%, ConcTrf {concentrated_transfer_pct_sum:.1f}%)."
                     if bundle_ok
                     else (
                         f"DITOLAK (Faktor 1): Kluster split-wallet Jito bundler terdeteksi ({max_twin_bundle_count} dompet identik = {max_twin_bundle_total:.1f}% suplai)."
@@ -1461,7 +1506,7 @@ def evaluate_security(
                         else (
                             f"DITOLAK (Faktor 1): Bot holders terlalu tinggi ({bot_holders_pct:.1f}% > {max_bot_holders_allowed:.0f}%)."
                             if bot_holders_bad
-                            else f"DITOLAK (Faktor 1): Jito Bundle / Insider Cluster aktif ({bundle_insider_pct:.1f}% suplai, {insider_networks_count} jaringan insider)."
+                            else f"DITOLAK (Faktor 1): Jito Bundle / Insider Cluster aktif (Insider {strict_bundle_pct:.1f}%, ConcTrf {concentrated_transfer_pct_sum:.1f}%, {concentrated_networks_count} jaringan terkonsentrasi)."
                         )
                     )
                 ),
@@ -1480,9 +1525,23 @@ def evaluate_security(
                 if (dev_mints_val is not None and dev_mints_val > 0 and dev_migrations_val is not None)
                 else 1.0
             )
+            raw_jup_dev_pct = jup_audit.get("devBalancePercentage")
+            jup_dev_pct = float(raw_jup_dev_pct) if isinstance(raw_jup_dev_pct, (int, float)) else 0.0
+            effective_dev_pct = max(dev_pct, jup_dev_pct)
+            # v8.1 Public Launchpad Deployer Exemption (mis. j7m.io / @bankrbot / bags.fm pada $Achi):
+            # Bot peluncur publik memiliki >= 50 mints & >= 10 lulus migrasi sukses serta TIDAK memegang suplai (effective_dev_pct <= 0.5%) & bukan isSus!
+            # Berbeda jauh dari Serial Farmer Scam yang lulus 0–1 koin atau memegang kantong dev untuk dibanting.
+            is_public_launchpad_deployer = (
+                (not is_jup_sus)
+                and effective_dev_pct <= 0.5
+                and dev_mints_val is not None
+                and dev_mints_val >= 50
+                and dev_migrations_val is not None
+                and dev_migrations_val >= 10
+            )
             # Pada koin intraday (< 20 jam) atau Fresh-Grad, dev serial farmer WAJIB veto;
             # pada koin CTO harian (>= 20 jam & >= 600H seperti $NOVA Hari ke-4), dev awal sudah lama keluar (tetap veto jika isSus!).
-            enforce_dev_farmer = require_fresh_grad or (not is_daily_token) or (total_holders < 600)
+            enforce_dev_farmer = (require_fresh_grad or (not is_daily_token) or (total_holders < 600)) and (not is_public_launchpad_deployer)
             is_serial_farmer = enforce_dev_farmer and (
                 (dev_mints_val is not None and dev_mints_val >= 15)
                 or (
@@ -1502,16 +1561,21 @@ def evaluate_security(
                     actual=(
                         f"Mints {dev_mints_val if dev_mints_val is not None else '?'} · "
                         f"Lulus {dev_migrations_val if dev_migrations_val is not None else '?'}"
+                        + (" · LAUNCHPAD 0% BAG" if is_public_launchpad_deployer else "")
                         + (" · SUS!" if is_jup_sus else "")
                     ),
-                    threshold="Bukan Serial Farmer (devMints < 15, rasio lulus sehat, tidak isSus)",
+                    threshold="Bukan Serial Farmer (devMints < 15 / Public Launchpad >=10 lulus & 0% bag, tidak isSus)",
                     detail=(
-                        f"Riwayat dev bersih (Mints={dev_mints_val}, Migrasi={dev_migrations_val})."
-                        if dev_rep_ok
+                        f"Deployer Launchpad Publik terverifikasi (Mints={dev_mints_val}, Lulus={dev_migrations_val}, DevBag={dev_pct:.1f}%)."
+                        if is_public_launchpad_deployer
                         else (
-                            "DITOLAK (Faktor 2): Token/Dev ditandai mencurigakan (isSus) oleh Jupiter."
-                            if is_jup_sus
-                            else f"DITOLAK (Faktor 2): Dev Serial Farmer terdeteksi ({dev_mints_val} koin dibuat, hanya {dev_migrations_val} lulus — pola farm & dump)."
+                            f"Riwayat dev bersih (Mints={dev_mints_val}, Migrasi={dev_migrations_val})."
+                            if dev_rep_ok
+                            else (
+                                "DITOLAK (Faktor 2): Token/Dev ditandai mencurigakan (isSus) oleh Jupiter."
+                                if is_jup_sus
+                                else f"DITOLAK (Faktor 2): Dev Serial Farmer terdeteksi ({dev_mints_val} koin dibuat, hanya {dev_migrations_val} lulus — pola farm & dump)."
+                            )
                         )
                     ),
                 )

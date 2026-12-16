@@ -57,7 +57,15 @@ export interface RugCheckReportLike {
     uiAmount?: number;
   }>;
   knownAccounts?: Record<string, { name?: string; type?: string }>;
-  insiderNetworks?: Array<{ totalPct?: number; pct?: number; tokenAmount?: number }>;
+  insiderNetworks?: Array<{
+    totalPct?: number;
+    pct?: number;
+    tokenAmount?: number;
+    currentHolding?: number;
+    size?: number;
+    activeAccounts?: number;
+    type?: string;
+  }>;
   graphInsidersDetected?: number;
   markets?: Array<{
     pubkey?: string;
@@ -957,17 +965,40 @@ export function evaluateSecurityLayer(
   }
 
   // =========================================================================
-  // v8.0 UNIVERSAL ANTI-SYNDICATE SHIELD (Aktif untuk SEMUA koin < $250K!)
+  // v8.1 UNIVERSAL ANTI-SYNDICATE SHIELD (Aktif untuk SEMUA koin < $250K!)
   // =========================================================================
   if (applyUniversalSyndicateShield) {
     // --- FAKTOR 1: Anti-Jito-Bundle & Insider Cluster ---
-    let insiderNetworksPct = 0;
+    // v8.1: Pisahkan giant diffuse CEX/router transfer hub (size >= 30 & < 0.35%/wallet, atau dust < 0.25%/wallet)
+    // dari jaringan trade/bundle atau transfer cluster terkonsentrasi yang nyata.
+    let tradeBundlePctSum = 0;
+    let concTransferPctSum = 0;
+    let concNetworksCount = 0;
     const insiderNetworks = Array.isArray(rug.insiderNetworks) ? rug.insiderNetworks : [];
     for (const net of insiderNetworks) {
-      if (typeof net?.totalPct === 'number') insiderNetworksPct += net.totalPct;
-      else if (typeof net?.pct === 'number') insiderNetworksPct += net.pct;
-      else if (typeof net?.tokenAmount === 'number' && supplyRaw > 0) {
-        insiderNetworksPct += (net.tokenAmount / supplyRaw) * 100;
+      let netPct = 0;
+      if (typeof net?.totalPct === 'number') netPct = net.totalPct;
+      else if (typeof net?.pct === 'number') netPct = net.pct;
+      else if (supplyRaw > 0) {
+        const rawAmt =
+          typeof net?.currentHolding === 'number' && net.currentHolding > 0
+            ? net.currentHolding
+            : typeof net?.tokenAmount === 'number'
+            ? net.tokenAmount
+            : 0;
+        if (rawAmt > 0) netPct = (rawAmt / supplyRaw) * 100;
+      }
+      if (netPct <= 0) continue;
+      const netType = String(net?.type ?? '').trim().toLowerCase();
+      const netSize = Math.max(1, Number(net?.size ?? net?.activeAccounts ?? 1));
+      const perWalletPct = netPct / netSize;
+      if (netType === 'transfer') {
+        if ((netSize >= 30 && perWalletPct < 0.35) || perWalletPct < 0.25) continue;
+        concTransferPctSum += netPct;
+        concNetworksCount += 1;
+      } else {
+        tradeBundlePctSum += netPct;
+        concNetworksCount += 1;
       }
     }
     const insiderFlagPct = rawHolders
@@ -977,7 +1008,13 @@ export function evaluateSecurityLayer(
         return h.insider && !marketVaults.has(addr) && !marketVaults.has(owner);
       })
       .reduce((sum, h) => sum + asNum(h.pct, 0), 0);
-    bundleInsiderPct = Number(Math.max(insiderNetworksPct, insiderFlagPct).toFixed(2));
+    const rawRugScore = typeof rug.score === 'number' ? rug.score : (rugScoreVal ?? 9999);
+    const rawRisksLen = Array.isArray(rug.risks) ? rug.risks.length : 0;
+    const rcIsCleanSurface =
+      rawRugScore <= 100 && rawRisksLen === 0 && insiderFlagPct === 0 && top10PurePct <= 24.0;
+    const maxConcTransferAllowed = rcIsCleanSurface ? 25.0 : 12.0;
+    const strictBundlePct = Number(Math.max(insiderFlagPct, tradeBundlePctSum).toFixed(2));
+    bundleInsiderPct = Number(Math.max(strictBundlePct, concTransferPctSum).toFixed(2));
     const graphInsiders = asNum(rug.graphInsidersDetected, 0);
 
     let maxTwinBundleCount = 1;
@@ -1004,34 +1041,40 @@ export function evaluateSecurityLayer(
         ? jupToken.audit.botHoldersPercentage
         : null;
     const botHoldersBad = botHoldersPct !== null && botHoldersPct > 20;
+    const transferClusterBad = concTransferPctSum > maxConcTransferAllowed;
     const graphClusterBad =
-      graphInsiders > 0 && (bundleInsiderPct > 8 || (insiderNetworks.length >= 2 && bundleInsiderPct >= 6));
+      graphInsiders > 0 &&
+      (strictBundlePct > 8 || (!rcIsCleanSurface && concNetworksCount >= 2 && concTransferPctSum >= 8));
     const bundleOk =
-      bundleInsiderPct <= 12 && !graphClusterBad && !twinBundleDetected && !botHoldersBad;
+      strictBundlePct <= 12 &&
+      !transferClusterBad &&
+      !graphClusterBad &&
+      !twinBundleDetected &&
+      !botHoldersBad;
 
     checks.push({
       id: 'fresh_grad_bundle_guard',
       layer: 'SECURITY',
-      label: '[v8.0 Anti-Sindikat] Anti-Jito-Bundle & Insider Cluster (< $250K)',
+      label: '[v8.1 Anti-Sindikat] Anti-Jito-Bundle & Insider Cluster (< $250K)',
       passed: bundleOk,
       severity: 'HARD_VETO',
-      actual: `Bundle/Insider ${bundleInsiderPct.toFixed(1)}% · Twin ${maxTwinBundleCount}W${
+      actual: `Insider ${strictBundlePct.toFixed(1)}% · ConcTrf ${concTransferPctSum.toFixed(1)}% · Twin ${maxTwinBundleCount}W${
         botHoldersPct !== null ? ` · Bot ${botHoldersPct.toFixed(0)}%` : ''
       }`,
-      threshold: 'Bundle/Insider <= 12%, < 3 dompet kembar Jito, Bot <= 20%',
+      threshold: `Insider/Trade <= 12%, ConcTrf <= ${maxConcTransferAllowed.toFixed(0)}%, < 3 dompet kembar Jito, Bot <= 20%`,
       detail: bundleOk
-        ? `Bebas kluster Jito bundler/insider berat (${bundleInsiderPct.toFixed(1)}%).`
+        ? `Bebas kluster Jito bundler/insider berat (Insider ${strictBundlePct.toFixed(1)}%, ConcTrf ${concTransferPctSum.toFixed(1)}%).`
         : twinBundleDetected
         ? `DITOLAK (Anti-Sindikat): Kluster split-wallet Jito bundler (${maxTwinBundleCount} dompet identik = ${maxTwinBundleTotal.toFixed(1)}%).`
         : botHoldersBad
         ? `DITOLAK (Anti-Sindikat): Bot holders terlalu tinggi (${botHoldersPct?.toFixed(1)}% > 20%).`
-        : `DITOLAK (Anti-Sindikat): Jito Bundle / Insider Cluster aktif (${bundleInsiderPct.toFixed(1)}%).`,
+        : `DITOLAK (Anti-Sindikat): Jito Bundle / Insider Cluster aktif (Insider ${strictBundlePct.toFixed(1)}%, ConcTrf ${concTransferPctSum.toFixed(1)}%).`,
     });
     if (!bundleOk) {
       vetoReasons.push(`[Anti-Sindikat] Jito Bundle / Insider Cluster terdeteksi (${bundleInsiderPct.toFixed(1)}%)`);
     }
 
-    // --- FAKTOR 2: Rekam Jejak Wallet Dev (Anti Serial Farmer) ---
+    // --- FAKTOR 2: Rekam Jejak Wallet Dev (Anti Serial Farmer + Public Launchpad Exemption) ---
     if (jupToken?.audit) {
       if (typeof jupToken.audit.devMints === 'number') devMintsVal = Math.round(jupToken.audit.devMints);
       if (typeof jupToken.audit.devMigrations === 'number') {
@@ -1042,9 +1085,22 @@ export function evaluateSecurityLayer(
         devMintsVal !== null && devMintsVal > 0 && devMigrationsVal !== null
           ? devMigrationsVal / devMintsVal
           : 1;
+      const jupDevPct =
+        typeof jupToken.audit.devBalancePercentage === 'number'
+          ? jupToken.audit.devBalancePercentage
+          : 0;
+      const effectiveDevPct = Math.max(creatorBalancePct, jupDevPct);
+      const isPublicLaunchpadDeployer =
+        !isJupSus &&
+        effectiveDevPct <= 0.5 &&
+        devMintsVal !== null &&
+        devMintsVal >= 50 &&
+        devMigrationsVal !== null &&
+        devMigrationsVal >= 10;
       const isCtoMatured = isDailyToken && totalHolders >= 600 && creatorBalancePct <= 0.1;
       const isSerialFarmer =
         !isCtoMatured &&
+        !isPublicLaunchpadDeployer &&
         ((devMintsVal !== null && devMintsVal >= 15) ||
           (devMintsVal !== null &&
             devMintsVal >= 6 &&
@@ -1054,12 +1110,16 @@ export function evaluateSecurityLayer(
       checks.push({
         id: 'fresh_grad_dev_reputation',
         layer: 'SECURITY',
-        label: '[v8.0 Anti-Sindikat] Rekam Jejak Dev (Anti Serial Farmer & isSus)',
+        label: '[v8.1 Anti-Sindikat] Rekam Jejak Dev (Anti Serial Farmer & isSus)',
         passed: devRepOk,
         severity: 'HARD_VETO',
-        actual: `Mints ${devMintsVal ?? '?'} · Lulus ${devMigrationsVal ?? '?'}${isJupSus ? ' · SUS!' : ''}`,
-        threshold: 'Bukan Serial Farmer (devMints < 15, rasio lulus >= 25%, tidak isSus)',
-        detail: devRepOk
+        actual: `Mints ${devMintsVal ?? '?'} · Lulus ${devMigrationsVal ?? '?'}${
+          isPublicLaunchpadDeployer ? ' · LAUNCHPAD 0% BAG' : ''
+        }${isJupSus ? ' · SUS!' : ''}`,
+        threshold: 'Bukan Serial Farmer (devMints < 15 / Public Launchpad >=10 lulus & 0% bag, tidak isSus)',
+        detail: isPublicLaunchpadDeployer
+          ? `Deployer Launchpad Publik terverifikasi (Mints=${devMintsVal}, Lulus=${devMigrationsVal}, DevBag=${creatorBalancePct.toFixed(1)}%).`
+          : devRepOk
           ? `Riwayat dev bersih (Mints=${devMintsVal ?? '?'}, Migrasi=${devMigrationsVal ?? '?'}).`
           : isJupSus
           ? 'DITOLAK (Anti-Sindikat): Token/Dev ditandai mencurigakan (isSus) oleh Jupiter.'

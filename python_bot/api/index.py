@@ -21,7 +21,7 @@ from bot.storage import validate_upstash_rest_url
 
 async def _run_api_probe(cfg: BotConfig) -> dict:
     async with httpx.AsyncClient(
-        headers={"User-Agent": "CorridorDeskVercel/8.0"},
+        headers={"User-Agent": "CorridorDeskVercel/8.1"},
         follow_redirects=False,
     ) as client:
         return await check_api_endpoints_health(client, cfg)
@@ -46,8 +46,8 @@ class handler(BaseHTTPRequestHandler):
 
         payload = {
             "service": "smart-money-fomo-radar-v2",
-            "engine_version": "8.0",
-            "architecture": "penta-track + anti-dump-v8.0 + universal-syndicate-shield + diamond-hands-retention + 1m-dump-guard + vwap-ceiling",
+            "engine_version": "8.1",
+            "architecture": "penta-track + post-grad-reclaim-v8.1 + public-launchpad-exemption + transfer-hub-filter + universal-syndicate-shield + diamond-hands",
             "runtime": "vercel_serverless" if cfg.is_vercel else "python_http",
             "ready": bool(
                 cfg.telegram_bot_token and cfg.telegram_chat_id and cfg.cron_secret

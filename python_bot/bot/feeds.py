@@ -373,44 +373,50 @@ async def fetch_pairs_batch(
 async def _fetch_gecko_staggered(
     client: httpx.AsyncClient,
     gt_bases: tuple[str, ...] = ("https://api.geckoterminal.com",),
-) -> tuple[Any, Any, Any, Any, Any, Any]:
-    """Tarik GeckoTerminal 5m (p1 & p2), 1h (p1 & p2), 6h & 24h berurutan (jeda 0.40s) dengan multi-host failover."""
+) -> tuple[Any, Any, Any, Any, Any, Any, Any]:
+    """Tarik GeckoTerminal new_pools, 5m (p1 & p2), 1h (p1 & p2), 6h & 24h berurutan (jeda 0.35s) dengan multi-host failover."""
+    gt_new = await _get_json_multi(
+        client,
+        gt_bases,
+        "/api/v2/networks/solana/new_pools?page=1",
+    )
+    await asyncio.sleep(0.35)
     gt_5m = await _get_json_multi(
         client,
         gt_bases,
         "/api/v2/networks/solana/trending_pools?duration=5m&page=1",
     )
-    await asyncio.sleep(0.40)
+    await asyncio.sleep(0.35)
     gt_5m_p2 = await _get_json_multi(
         client,
         gt_bases,
         "/api/v2/networks/solana/trending_pools?duration=5m&page=2",
     )
-    await asyncio.sleep(0.40)
+    await asyncio.sleep(0.35)
     gt_1h = await _get_json_multi(
         client,
         gt_bases,
         "/api/v2/networks/solana/trending_pools?duration=1h&page=1",
     )
-    await asyncio.sleep(0.40)
+    await asyncio.sleep(0.35)
     gt_1h_p2 = await _get_json_multi(
         client,
         gt_bases,
         "/api/v2/networks/solana/trending_pools?duration=1h&page=2",
     )
-    await asyncio.sleep(0.40)
+    await asyncio.sleep(0.35)
     gt_6h = await _get_json_multi(
         client,
         gt_bases,
         "/api/v2/networks/solana/trending_pools?duration=6h&page=1",
     )
-    await asyncio.sleep(0.40)
+    await asyncio.sleep(0.35)
     gt_24h = await _get_json_multi(
         client,
         gt_bases,
         "/api/v2/networks/solana/trending_pools?duration=24h&page=1",
     )
-    return gt_5m, gt_5m_p2, gt_1h, gt_1h_p2, gt_6h, gt_24h
+    return gt_new, gt_5m, gt_5m_p2, gt_1h, gt_1h_p2, gt_6h, gt_24h
 
 
 async def discover_solana_candidates(
@@ -442,6 +448,7 @@ async def discover_solana_candidates(
         ("jup_recent_grad", jup_bases, "/tokens/v2/recent", jup_key),
         ("jup_organic_5m", jup_bases, "/tokens/v2/toporganicscore/5m?limit=50", jup_key),
         ("jup_trending_5m", jup_bases, "/tokens/v2/toptrending/5m?limit=50", jup_key),
+        ("jup_toptraded_5m", jup_bases, "/tokens/v2/toptraded/5m?limit=50", jup_key),
         ("jup_organic_1h", jup_bases, "/tokens/v2/toporganicscore/1h?limit=50", jup_key),
         ("jup_organic_6h", jup_bases, "/tokens/v2/toporganicscore/6h?limit=50", jup_key),
         ("jup_trending_24h", jup_bases, "/tokens/v2/toptrending/24h?limit=50", jup_key),
@@ -454,7 +461,7 @@ async def discover_solana_candidates(
         for _, bases, path, api_key in feed_specs
     ]
     gathered = await asyncio.gather(gecko_task, *dex_tasks)
-    gt_5m, gt_5m_p2, gt_1h, gt_1h_p2, gt_6h, gt_24h = gathered[0]
+    gt_new, gt_5m, gt_5m_p2, gt_1h, gt_1h_p2, gt_6h, gt_24h = gathered[0]
     dex_responses = gathered[1:]
 
     sources_map: dict[str, set[str]] = {}
@@ -484,6 +491,7 @@ async def discover_solana_candidates(
         notes.append(f"incubator_rescan:{inc_added}")
 
     for key, payload in (
+        ("gecko_new_pools", gt_new),
         ("gecko_trending_5m", gt_5m),
         ("gecko_trending_5m_p2", gt_5m_p2),
         ("gecko_trending_1h", gt_1h),
@@ -541,7 +549,7 @@ async def discover_solana_candidates(
                     jup_recent_added += 1
                     if jup_recent_added >= 20:
                         break
-        elif key in {"jup_organic_5m", "jup_trending_5m", "jup_organic_1h", "jup_organic_6h", "jup_trending_24h"} and isinstance(payload, list):
+        elif key in {"jup_organic_5m", "jup_trending_5m", "jup_toptraded_5m", "jup_organic_1h", "jup_organic_6h", "jup_trending_24h"} and isinstance(payload, list):
             jup_added = 0
             for item in payload:
                 if not isinstance(item, dict):
@@ -557,7 +565,7 @@ async def discover_solana_candidates(
         after = sum(1 for s in sources_map.values() if key in s)
         notes.append(f"{key}:{after - before}")
 
-    # Prioritaskan Watchlist & Graduation Incubator + multi-feed ORGANIK + Jupiter 5m/1h/6h organik/recent
+    # Prioritaskan Watchlist & Graduation Incubator + multi-feed ORGANIK + Jupiter 5m/1h/6h organik/recent/traded
     def _mint_priority(m: str) -> tuple[int, int, int]:
         srcs = sources_map[m]
         wl_bonus = 1 if ("watchlist_rescan" in srcs or "incubator_rescan" in srcs) else 0
@@ -568,9 +576,11 @@ async def discover_solana_candidates(
                 "jup_recent_grad" in srcs
                 or "jup_organic_5m" in srcs
                 or "jup_trending_5m" in srcs
+                or "jup_toptraded_5m" in srcs
                 or "jup_organic_1h" in srcs
                 or "jup_organic_6h" in srcs
                 or "jup_trending_24h" in srcs
+                or "gecko_new_pools" in srcs
                 or "gecko_trending_5m" in srcs
                 or "gecko_trending_1h" in srcs
                 or "dex_token_profiles" in srcs
