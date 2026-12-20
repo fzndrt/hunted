@@ -1034,9 +1034,20 @@ def evaluate_security(
         max_top1_allowed = 8.0
         max_top10_allowed = 30.0
     elif pair.market_cap < 100_000.0:
-        # v8.0 Anti-Dump < $100K: di LP $8K–$20K, 1 whale > 4.5% saja bisa banting harga -30% dalam 1 transaksi!
+        # v8.0/v8.2 Anti-Dump < $100K: di LP $8K–$20K, 1 whale > 4.5% saja bisa banting harga -30% dalam 1 transaksi!
+        # Namun jika holder sudah luas (>= 800H, 0 risks, 0 insider, Dev <= 0.5%, Top1 <= 4.5%), izinkan Top10 hingga 26.5%.
         max_top1_allowed = 4.5
-        max_top10_allowed = 24.0
+        max_top10_allowed = (
+            26.5
+            if (
+                total_holders >= 800
+                and insider_count == 0
+                and warn_or_danger_risks == 0
+                and dev_pct <= 0.5
+                and (rc_score is not None and rc_score <= 15)
+            )
+            else 24.0
+        )
     else:
         max_top1_allowed = 6.5
         max_top10_allowed = 30.0
@@ -1440,10 +1451,12 @@ def evaluate_security(
             and rc_score <= 100
             and len(risks) == 0
             and insider_holders_pct == 0.0
-            and top10_pct <= 24.0
+            and trade_bundle_pct_sum == 0.0
+            and top1_pct <= 5.0
+            and top10_pct <= 26.5
         )
-        # Jika RugCheck bersih total (Score <= 100, 0 risks, 0% topHolders insider, Top10 <= 24%), transfer cluster
-        # bisa berasal dari router/pool internal AMM (seperti $Achi 23.8%); batasnya 25%. Jika ada risk/insider, ketat 12%!
+        # Jika RugCheck bersih total (Score <= 100, 0 risks, 0% topHolders insider, 0% trade bundle, Top1 <= 5%, Top10 <= 26.5%),
+        # transfer cluster bisa berasal dari router/pool internal AMM (seperti $Achi 23.8% / $Declaude 21.4%); batasnya 25%. Jika ada risk/insider/whale, ketat 12%!
         max_conc_transfer_allowed = 25.0 if rc_is_clean_surface else 12.0
         strict_bundle_pct = round(max(insider_holders_pct, trade_bundle_pct_sum), 2)
         bundle_insider_pct = round(max(strict_bundle_pct, concentrated_transfer_pct_sum), 2)

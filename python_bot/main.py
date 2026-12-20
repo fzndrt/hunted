@@ -54,7 +54,7 @@ async def scanner_loop(
             for m in new_incubator[:12]:
                 await store.add_incubator_mint(m, ttl_minutes=1440)
             logger.info(
-                "Scan v8.1 selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | inc=%d (+%d) | feeds=%s",
+                "Scan v8.2 selesai: %d diaudit | %d ENTRY_READY | %d WATCH | wl=%d | inc=%d (+%d) | feeds=%s",
                 len(results),
                 len(ready),
                 len(watch),

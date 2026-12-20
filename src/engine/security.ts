@@ -528,7 +528,13 @@ export function evaluateSecurityLayer(
     : isVeteranSwing
     ? 18.0
     : isUnder100k && !cleanViralPareto
-    ? 24.0
+    ? totalHolders >= 800 &&
+      insiderHoldersCount === 0 &&
+      warnOrDangerRisks === 0 &&
+      creatorBalancePct <= 0.5 &&
+      (rugScoreVal === null || rugScoreVal <= 15)
+      ? 26.5
+      : 24.0
     : outsidePoolPct >= 80 && totalHolders >= 1000 && insiderHoldersCount === 0 && maxSinglePurePct <= maxSingleAllowed
     ? Math.min(30.0, outsidePoolPct * 0.32)
     : 28.0;
@@ -1011,7 +1017,12 @@ export function evaluateSecurityLayer(
     const rawRugScore = typeof rug.score === 'number' ? rug.score : (rugScoreVal ?? 9999);
     const rawRisksLen = Array.isArray(rug.risks) ? rug.risks.length : 0;
     const rcIsCleanSurface =
-      rawRugScore <= 100 && rawRisksLen === 0 && insiderFlagPct === 0 && top10PurePct <= 24.0;
+      rawRugScore <= 100 &&
+      rawRisksLen === 0 &&
+      insiderFlagPct === 0 &&
+      tradeBundlePctSum === 0 &&
+      maxSinglePurePct <= 5.0 &&
+      top10PurePct <= 26.5;
     const maxConcTransferAllowed = rcIsCleanSurface ? 25.0 : 12.0;
     const strictBundlePct = Number(Math.max(insiderFlagPct, tradeBundlePctSum).toFixed(2));
     bundleInsiderPct = Number(Math.max(strictBundlePct, concTransferPctSum).toFixed(2));

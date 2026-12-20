@@ -148,6 +148,7 @@ export interface AntiTopResult {
     isPostDipReclaim?: boolean;
     isHighVelBase?: boolean;
     isSecondWaveGrind?: boolean;
+    isLowMcRevival?: boolean;
     signalTrack?: SignalTrack;
   };
 }

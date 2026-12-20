@@ -413,7 +413,10 @@ def _evaluate_intraday_ohlcv(
         and (not (anti_top.is_mega_hype_conviction and drawdown_from_peak_pct >= 4.0))
     )
 
-    is_small_mc_revival_base = pair.market_cap <= 92_000.0 and anti_top.p_h24 <= 250.0
+    is_small_mc_revival_base = (
+        (pair.market_cap <= 92_000.0 and anti_top.p_h24 <= 250.0)
+        or anti_top.is_low_mc_revival
+    )
     late_ath_run_veto = (
         drawdown_from_peak_pct <= 12.0
         and (not is_small_mc_revival_base)
@@ -648,12 +651,24 @@ def _evaluate_intraday_ohlcv(
         and reclaim_hl_ok
         and (not support_broken)
     )
+    # v8.2 Clean Low-MC Revival Breakout ($24K-$85K): koin bangkit dari dasar mati dengan candle hijau bersih,
+    # ekspansi volume candle mentah >= 1.15x, wick < 35%, GreenVol4 >= 65% & Higher-Low terjaga -> batas VWAP lokal 15m +18%.
+    is_clean_low_mc_revival_breakout = (
+        anti_top.is_low_mc_revival
+        and latest_c >= latest_o
+        and latest_upper_wick_pct < 35.0
+        and green_vol_last4_pct >= 65.0
+        and raw_prev_vol > 0.0
+        and raw_last_vol >= raw_prev_vol * 1.15
+        and higher_low_intact
+        and (not support_broken)
+    )
     max_local3_vwap_pct = (
         28.0
         if is_clean_early_ignition
         else (
             18.0
-            if is_clean_base_breakout
+            if (is_clean_base_breakout or is_clean_low_mc_revival_breakout)
             else (12.0 if pair.market_cap < 100_000.0 else (16.0 if pair.market_cap < 250_000.0 else 30.0))
         )
     )

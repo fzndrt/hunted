@@ -5392,3 +5392,198 @@ def test_v81_post_grad_reclaim_achi_and_dmr():
     assert any(c.id == "anti_chase_vwap_ceiling" and not c.passed for c in st_chase.checks)
 
 
+def test_v82_low_mc_revival_momentum_and_anti_trap():
+    """
+    v8.2 Regression Test #49 — Low-MC Revival Momentum ($24K-$85K waking from dead $4K-$15K low)
+    with strict Anti-Dump & Anti-Trap Guards:
+      1. POSITIVE: Clean Low-MC Revival ($Declaude @ 22:00Z $47.6K -> $110.8K -> $145.6K,
+         age 13.3h, LP $14.4K = 30% MC, Vol5m $14.3K accel 6.8x, 5m +27.7%, 6h +213% from dead $4.5K base,
+         Public Launchpad 0% bag, RugCheck score=1, Top1 3.67%, Top10 25.5%, 0% insider/trade bundle)
+         -> MUST PASS L2A (is_low_mc_revival=True), L1, L2B -> ENTRY_READY!
+      2. NEGATIVE #1 ($FASTERMP trap): Serial Farmer dev (28 mints / 1 migration) + 44.9% 6-cluster
+         transfer syndicate + 211 holders -> MUST STILL BE HARD VETOED!
+      3. NEGATIVE #2 ($ANTG trap): Non-SOL/USDC meme-quote pool (paired vs ANT) -> MUST STILL BE HARD VETOED!
+      4. NEGATIVE #3: Vertical +190% 5m spike (16:40Z chase) -> MUST STILL BE REJECTED (no instant-dump chase)!
+      5. NEGATIVE #4: High-MC ($160K) +700% 6h overextended token -> MUST STILL BE VETOED (revival bypass ONLY <= $85K)!
+    """
+    from dataclasses import replace
+    from bot.models import ExecutionResult
+    from bot.scoring import score_and_finalize
+    from bot.structure import evaluate_candle_structure
+
+    cfg = BotConfig()
+    now_ms = 1_776_700_000_000
+    clean_rpc_balances = [1.5, 2.8, 3.1, 1.9, 4.2, 2.3, 1.7, 3.6]
+    clean_exec = ExecutionResult(
+        passed=True,
+        status="LIVE",
+        buy_impact_01_sol_pct=0.8,
+        sell_impact_01_sol_pct=0.8,
+        round_trip_loss_01_sol_pct=1.6,
+        depth_loss_1_sol_pct=5.4,
+        checks=[],
+    )
+
+    # --- 1. POSITIVE: $Declaude @ 22:00Z ($47,646 MC, age 13.3h, right before +132% leg to $110.8K -> $145.6K) ---
+    declaude_pair = _make_pair(
+        mint="9Zqa322LDSYgcN77P9rESBxujXH12LivGUGoyp7Rkvf5",
+        symbol="Declaude",
+        market_cap=47_646.0,
+        liquidity_usd=14_404.0,
+        vol_m5=14_348.0,
+        vol_h1=25_100.0,
+        vol_h6=180_000.0,
+        vol_h24=245_000.0,
+        buys_m5=236,
+        sells_m5=146,              # 382 tx, 61.8% buy, $37.6/tx
+        buys_h1=360,
+        sells_h1=308,              # 53.9% buy
+        buys_h6=2_600,
+        sells_h6=2_200,            # 54.2% buy
+        buys_h24=3_500,
+        sells_h24=2_900,
+        price_change_m5=27.7,
+        price_change_h1=47.3,
+        price_change_h6=213.0,     # Inflated because it woke from dead $4.5K base!
+        price_change_h24=280.0,
+        has_socials=False,
+        pair_created_at_ms=now_ms - int(13.3 * 3600 * 1000),
+    )
+    declaude_rug = {
+        "score": 1,
+        "risks": [],
+        "totalMarketLiquidity": 14_404.0,
+        "totalHolders": 980,
+        "mintAuthority": None,
+        "freezeAuthority": None,
+        "tokenMeta": {"mutable": False},
+        "markets": [{"lp": {"lpLockedPct": 100.0}}],
+        "topHolders": [
+            {"address": f"DecH{i}", "pct": p, "insider": False}
+            for i, p in enumerate([3.67, 2.85, 2.84, 2.75, 2.59, 2.56, 2.28, 2.10, 1.98, 1.91])
+        ],  # Top1=3.67% <= 5%, Top10=25.53% <= 26.5%, insider=0%
+        "insiderNetworks": [
+            {"id": "dec1", "type": "transfer", "size": 4, "tokenAmount": 166_000_000, "currentHolding": 166_000_000},
+            {"id": "dec2", "type": "transfer", "size": 4, "tokenAmount": 15_000_000, "currentHolding": 15_000_000},
+            {"id": "dec3", "type": "transfer", "size": 4, "tokenAmount": 10_000_000, "currentHolding": 10_000_000},
+        ],  # 19.1% <= 25% when RugCheck clean surface (score=1, 0 risks, Top1<=5%, Top10<=26.5%, 0% trade bundle)
+        "token": {"supply": 1_000_000_000, "decimals": 0},
+    }
+    declaude_jup = {
+        "id": declaude_pair.mint,
+        "holderCount": 522,
+        "organicScore": 64.0,
+        "audit": {
+            "mintAuthorityDisabled": True,
+            "freezeAuthorityDisabled": True,
+            "topHoldersPercentage": 25.53,
+            "devBalancePercentage": 0.0,
+            "devMints": 23_017,      # Public launchpad bot
+            "devMigrations": 425,
+            "isSus": False,
+        },
+        "stats5m": {
+            "buyVolume": 9_100.0,
+            "sellVolume": 5_248.0,
+            "buyOrganicVolume": 4_200.0,
+            "numBuys": 236,
+            "numSells": 146,
+            "numBuyers": 98,
+            "numSellers": 54,
+            "numOrganicBuyers": 35,
+            "numTraders": 135,
+            "numNetBuyers": 32,
+            "holderChange": 3.4,
+        },
+        "stats1h": {
+            "buyVolume": 14_500.0,
+            "sellVolume": 10_600.0,
+            "numOrganicBuyers": 68,
+            "numTraders": 210,
+            "numNetBuyers": 58,
+            "holderChange": 9.2,
+        },
+    }
+    declaude_candles_5m = [
+        [100.0, 0.000031, 0.000034, 0.000030, 0.000033, 2_100.0],
+        [400.0, 0.000033, 0.000035, 0.000032, 0.0000345, 2_400.0],
+        [700.0, 0.0000345, 0.000038, 0.000034, 0.0000373, 4_609.0],
+        [1000.0, 0.0000373, 0.000049, 0.000037, 0.00004765, 14_348.0],  # +27.7% clean expanding breakout
+    ]
+    declaude_candles_1m = [
+        [1200.0, 0.000041, 0.0000435, 0.0000405, 0.000043, 3_900.0],
+        [1260.0, 0.000043, 0.000046, 0.0000428, 0.0000455, 4_800.0],
+        [1320.0, 0.0000455, 0.000049, 0.000045, 0.00004765, 5_648.0],
+    ]
+
+    at_dec = evaluate_anti_top(declaude_pair, cfg, now_ms=now_ms)
+    assert at_dec.is_low_mc_revival is True
+    assert at_dec.passed, f"$Declaude L2A failed: {[c.detail for c in at_dec.checks if not c.passed]}"
+    sec_dec = evaluate_security(
+        declaude_pair, declaude_rug, now_ms=now_ms, jup_token=declaude_jup,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert sec_dec.passed, f"$Declaude L1 failed: {[c.detail for c in sec_dec.checks if not c.passed]}"
+    st_dec = evaluate_candle_structure(
+        declaude_pair, at_dec, declaude_candles_5m, [], cfg, candles_1m=declaude_candles_1m
+    )
+    assert st_dec.passed, f"$Declaude L2B failed: {[c.detail for c in st_dec.checks if not c.passed]}"
+    res_dec = score_and_finalize(declaude_pair, sec_dec, at_dec, clean_exec, cfg, structure=st_dec)
+    assert res_dec.verdict == "ENTRY_READY", f"$Declaude verdict={res_dec.verdict}, score={res_dec.total_score}"
+
+    # --- 2. NEGATIVE #1 ($FASTERMP trap): 44.9% 6-cluster syndicate + Serial Farmer + 211H -> HARD VETOED! ---
+    fastermp_rug = {
+        **declaude_rug,
+        "totalHolders": 211,
+        "insiderNetworks": [
+            {"id": "f1", "type": "transfer", "size": 16, "tokenAmount": 123_000_000, "currentHolding": 123_000_000},
+            {"id": "f2", "type": "transfer", "size": 8, "tokenAmount": 106_000_000, "currentHolding": 106_000_000},
+            {"id": "f3", "type": "transfer", "size": 12, "tokenAmount": 69_000_000, "currentHolding": 69_000_000},
+            {"id": "f4", "type": "transfer", "size": 4, "tokenAmount": 62_000_000, "currentHolding": 62_000_000},
+            {"id": "f5", "type": "transfer", "size": 4, "tokenAmount": 47_000_000, "currentHolding": 47_000_000},
+            {"id": "f6", "type": "transfer", "size": 6, "tokenAmount": 42_000_000, "currentHolding": 42_000_000},
+        ],  # 44.9% concentrated syndicate!
+    }
+    fastermp_jup = {
+        **declaude_jup,
+        "holderCount": 211,
+        "organicScore": 51.0,
+        "audit": {**declaude_jup["audit"], "devMints": 28, "devMigrations": 1},
+    }
+    sec_fast = evaluate_security(
+        declaude_pair, fastermp_rug, now_ms=now_ms, jup_token=fastermp_jup,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_fast.passed
+    assert any(c.id == "fresh_grad_bundle_guard" and not c.passed for c in sec_fast.checks)
+    assert any(c.id == "fresh_grad_dev_reputation" and not c.passed for c in sec_fast.checks)
+
+    # --- 3. NEGATIVE #2 ($ANTG trap): Non-SOL/USDC meme-quote pool (paired vs ANT) -> HARD VETOED! ---
+    antg_pair = replace(
+        declaude_pair,
+        mint="HP6bVVT8xfnKVNHzFtLoMn3ne6ncgtFzb6mDskcGpump",
+        symbol="ANTG",
+        quote_mint="ANTBTZQ1EUuTxUs3tfeampxdqTWPHmwyJmcWj4xoAyNe",
+        quote_symbol="ANT",
+    )
+    sec_antg = evaluate_security(
+        antg_pair, declaude_rug, now_ms=now_ms, jup_token=declaude_jup,
+        holder_sol_balances=clean_rpc_balances, require_jup_v2_strict=True,
+    )
+    assert not sec_antg.passed
+    assert any(c.id == "hard_quote_mint" and not c.passed for c in sec_antg.checks)
+
+    # --- 4. NEGATIVE #3: Vertical +190% 5m spike -> STILL REJECTED (no instant-dump chase)! ---
+    spike_pair = replace(declaude_pair, price_change_m5=190.8)
+    at_spike = evaluate_anti_top(spike_pair, cfg, now_ms=now_ms)
+    assert not at_spike.is_low_mc_revival
+    assert not at_spike.passed
+
+    # --- 5. NEGATIVE #4: High-MC ($160K) +700% 6h overextended token -> STILL VETOED! ---
+    high_mc_over = replace(declaude_pair, market_cap=160_000.0, liquidity_usd=35_000.0, price_change_h6=700.0, price_change_h24=900.0)
+    at_high = evaluate_anti_top(high_mc_over, cfg, now_ms=now_ms)
+    assert not at_high.is_low_mc_revival
+    assert not at_high.passed
+
+
+

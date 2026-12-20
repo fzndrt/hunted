@@ -207,6 +207,7 @@ async def run_scan_cycle(
                 and (
                     (p.has_socials or p.has_website)
                     or (_age_min(p) <= 60.0 and p.vol_m5 >= 8_000.0 and p.liquidity_usd >= 8_500.0 and 15_000.0 <= p.market_cap <= 120_000.0)
+                    or (p.vol_m5 >= 4_000.0 and p.liquidity_usd >= 10_500.0 and 24_000.0 <= p.market_cap <= 85_000.0)
                 )
                 and 8_500.0 <= p.market_cap <= 180_000.0
                 and p.liquidity_usd >= 6_500.0

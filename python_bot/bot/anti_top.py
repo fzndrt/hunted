@@ -578,6 +578,33 @@ def evaluate_anti_top(
         and buy_ratio_1h >= 54.0
         and (not pair.is_boosted)
     )
+    # v8.2 Low-MC Revival Wakeup ("Koin Bangkit dari Dasar Mati $4K-$15K -> $24K-$85K"):
+    # Mengatasi distorsi +6h%/+24h% (+700% s/d +1100%) saat koin bangun dari dasar kecil padahal MC masih sangat rendah (<=$85K).
+    # Ketat anti-dump: non-boosted, LP >= $10.5K (>=20% MC), Vol5m >= $4K, accel >= 1.25x, >=35 tx, >=$30/tx, hijau terkendali 5m +1.5%..+28%, Buy dominan 5m/1h/6h!
+    is_low_mc_revival_wakeup = (
+        (not is_mega_hype_conviction)
+        and (not is_veteran_swing)
+        and (not is_fresh_grad_ignition)
+        and (not is_bonding_curve_dex)
+        and (not pair.is_boosted)
+        and age_minutes >= 180.0
+        and 24_000.0 <= spot_mc <= 85_000.0
+        and liq_usd >= 10_500.0
+        and liq_mc_ratio_pct >= 20.0
+        and pair.vol_m5 >= 4_000.0
+        and pair.vol_h1 >= 22_000.0
+        and turnover_h1_ratio >= 0.45
+        and vol_m5_accel_ratio >= 1.25
+        and 1.5 <= p_m5 <= 28.0
+        and 10.0 <= p_h1 <= 220.0
+        and buy_ratio_5m >= 55.0
+        and buy_ratio_1h >= 52.0
+        and buy_ratio_6h >= 50.0
+        and tx_5m >= 35
+        and avg_ticket_5m >= 30.0
+        and (tx_1h == 0 or avg_ticket_1h >= 25.0)
+        and (p_h6 >= 160.0 or p_h24 >= 260.0)
+    )
     effective_max_h1 = (
         65.0
         if is_mega_hype_conviction
@@ -594,18 +621,22 @@ def evaluate_anti_top(
                         260.0
                         if is_post_dip_reclaim
                         else (
-                            135.0
-                            if is_second_wave_grind
+                            220.0
+                            if is_low_mc_revival_wakeup
                             else (
-                                110.0
-                                if is_micro_scalp
+                                135.0
+                                if is_second_wave_grind
                                 else (
-                                    210.0
-                                    if is_daily_sleeper_wakeup
+                                    110.0
+                                    if is_micro_scalp
                                     else (
-                                        cfg.max_h1_change_pct
-                                        if is_proven_runner
-                                        else (165.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                                        210.0
+                                        if is_daily_sleeper_wakeup
+                                        else (
+                                            cfg.max_h1_change_pct
+                                            if is_proven_runner
+                                            else (165.0 if is_early_corridor_a_wave else cfg.max_fresh_h1_change_pct)
+                                        )
                                     )
                                 )
                             )
@@ -628,12 +659,16 @@ def evaluate_anti_top(
                     38.0
                     if is_post_dip_reclaim
                     else (
-                        20.0
-                        if is_second_wave_grind
+                        28.0
+                        if is_low_mc_revival_wakeup
                         else (
-                            22.0
-                            if is_high_vel_base
-                            else (16.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+                            20.0
+                            if is_second_wave_grind
+                            else (
+                                22.0
+                                if is_high_vel_base
+                                else (16.0 if is_micro_scalp else (18.0 if is_corridor_d else cfg.max_m5_change_pct))
+                            )
                         )
                     )
                 )
@@ -867,6 +902,10 @@ def evaluate_anti_top(
         req_vol_m5 = 4_500.0
         req_vol_h1 = 25_000.0
         req_turnover_h1 = 0.25
+    elif is_low_mc_revival_wakeup:
+        req_vol_m5 = 4_000.0
+        req_vol_h1 = 22_000.0
+        req_turnover_h1 = 0.45
     elif is_micro_scalp and is_early_long_breath:
         req_vol_m5 = early_lb_req_vol5m
         req_vol_h1 = 16_000.0
@@ -1178,11 +1217,11 @@ def evaluate_anti_top(
         )
     )
 
-    # 8. Pre-ATH & Anti-Late-Parabolic Extension Guard (v6.2: J5 Mega-Hype 6h<=180%/24h<=600% | J2 Veteran <=65% | J1 Anti +1000%)
+    # 8. Pre-ATH & Anti-Late-Parabolic Extension Guard (v6.2 + v8.2 Low-MC Revival Distortion Bypass <= $85K)
     is_extreme_parabolic_late = (not is_daily_coin) and (not is_mega_hype_conviction) and (
-        p_h24 >= 2_000.0
-        or p_h6 >= 1_200.0
-        or (p_h1 >= 900.0 and not is_corridor_a_revival)
+        p_h24 >= (2_500.0 if is_low_mc_revival_wakeup else 2_000.0)
+        or p_h6 >= (1_500.0 if is_low_mc_revival_wakeup else 1_200.0)
+        or (p_h1 >= 900.0 and not is_corridor_a_revival and not is_low_mc_revival_wakeup)
     )
     is_intraday_late_non_base = (
         (not is_daily_coin)
@@ -1192,6 +1231,7 @@ def evaluate_anti_top(
         and (not is_corridor_a_revival)
         and (not is_high_vel_base)
         and (not is_second_wave_grind)
+        and (not is_low_mc_revival_wakeup)
         and (
             (spot_mc >= 135_000.0 and (p_h1 >= 420.0 or p_h6 >= 420.0 or p_h24 >= 420.0))
             or (age_minutes >= 45.0 and (p_h24 >= 550.0 or p_h6 >= 480.0))
@@ -1208,6 +1248,7 @@ def evaluate_anti_top(
             and (not is_mega_hype_conviction)
             and (not is_second_wave_grind)
             and (not is_daily_sleeper_wakeup)
+            and (not is_low_mc_revival_wakeup)
             and age_minutes >= 360.0
             and (p_h6 > 160.0 or p_h24 > 260.0)
         )
@@ -1314,5 +1355,6 @@ def evaluate_anti_top(
         is_post_dip_reclaim=is_post_dip_reclaim,
         is_high_vel_base=is_high_vel_base,
         is_second_wave_grind=is_second_wave_grind,
+        is_low_mc_revival=is_low_mc_revival_wakeup,
         signal_track=signal_track,
     )

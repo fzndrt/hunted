@@ -171,6 +171,7 @@ class AntiTopResult:
     is_post_dip_reclaim: bool = False
     is_high_vel_base: bool = False
     is_second_wave_grind: bool = False
+    is_low_mc_revival: bool = False
     signal_track: SignalTrack = "EARLY_MICROCAP"
 
 

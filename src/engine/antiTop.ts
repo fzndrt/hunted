@@ -493,6 +493,32 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     buyRatio5mPctEarly >= 54.0 &&
     buyRatio1hPctEarly >= 54.0 &&
     !isBoosted;
+  const isLowMcRevivalWakeup =
+    !isMegaHypeConviction &&
+    !isVeteranSwing &&
+    !isFreshGradIgnition &&
+    !isBondingCurveDex &&
+    !isBoosted &&
+    ageMinutes >= 180 &&
+    spotMc >= 24_000 &&
+    spotMc <= 85_000 &&
+    liqUsd >= 10_500 &&
+    liqMcRatioPct >= 20.0 &&
+    volM5 >= 4_000 &&
+    volH1 >= 22_000 &&
+    turnoverH1Ratio >= 0.45 &&
+    volAccelRatio >= 1.25 &&
+    pM5 >= 1.5 &&
+    pM5 <= 28.0 &&
+    pH1 >= 10.0 &&
+    pH1 <= 220.0 &&
+    buyRatio5mPctEarly >= 55.0 &&
+    buyRatio1hPctEarly >= 52.0 &&
+    buyRatio6hPctEarly >= 50.0 &&
+    totalTxM5 >= 35 &&
+    avgTicketM5Usd >= 30.0 &&
+    (totalTxH1 === 0 || avgTicketH1Usd >= 25.0) &&
+    (pH6 >= 160.0 || pH24 >= 260.0);
   const effectiveMaxH1 = isMegaHypeConviction
     ? 65.0
     : isVeteranSwing
@@ -503,6 +529,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 480.0
     : isPostDipReclaim
     ? 290.0
+    : isLowMcRevivalWakeup
+    ? 220.0
     : isSecondWaveGrind
     ? 135.0
     : isMicroScalp
@@ -522,6 +550,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 45.0
     : isPostDipReclaim
     ? 38.0
+    : isLowMcRevivalWakeup
+    ? 28.0
     : isSecondWaveGrind
     ? 20.0
     : isHighVelBase
@@ -844,6 +874,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 4_500
     : isSecondWaveGrind
     ? 4_500
+    : isLowMcRevivalWakeup
+    ? 4_000
     : isMicroScalp && isEarlyLongBreath
     ? earlyLbReqVol5m
     : isMicroScalp
@@ -867,6 +899,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 24_000
     : isSecondWaveGrind
     ? 25_000
+    : isLowMcRevivalWakeup
+    ? 22_000
     : isMicroScalp && isEarlyLongBreath
     ? 16_000
     : isMicroScalp
@@ -892,6 +926,8 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     ? 0.4
     : isSecondWaveGrind
     ? 0.25
+    : isLowMcRevivalWakeup
+    ? 0.45
     : isMicroScalp && isEarlyLongBreath
     ? 0.5
     : isMicroScalp
@@ -991,9 +1027,13 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
   if (!buyerPressureOk) vetoReasons.push(`Buyer belum dominan (5m ${buyRatio5mPctEarly.toFixed(0)}%, 1h ${buyRatio1hPctEarly.toFixed(0)}%)`);
   if (!tx24hOk) vetoReasons.push(`Transaksi pair kurang (${totalTx24h} < ${effectiveMinTx24h})`);
 
-  // 6. Anti-Late-ATH & Pre-ATH Extension Guard (v6.2: J1 Anti +1000% | J2 <=+65% 24h | J5 Mega-Hype <=+180% 6h / <=+600% 24h)
+  // 6. Anti-Late-ATH & Pre-ATH Extension Guard (v6.2 + v8.2 Low-MC Revival Distortion Bypass <= $85K)
   const isExtremeParabolicLate =
-    !isDailyCoin && !isMegaHypeConviction && (pH24 >= 2_000 || pH6 >= 1_200 || (pH1 >= 900 && !isCorridorARevival));
+    !isDailyCoin &&
+    !isMegaHypeConviction &&
+    (pH24 >= (isLowMcRevivalWakeup ? 2_500 : 2_000) ||
+      pH6 >= (isLowMcRevivalWakeup ? 1_500 : 1_200) ||
+      (pH1 >= 900 && !isCorridorARevival && !isLowMcRevivalWakeup));
   const isIntradayLateNonBase =
     !isDailyCoin &&
     !isMegaHypeConviction &&
@@ -1002,6 +1042,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
     !isCorridorARevival &&
     !isHighVelBase &&
     !isSecondWaveGrind &&
+    !isLowMcRevivalWakeup &&
     ((spotMc >= 135_000 && (pH1 >= 420 || pH6 >= 420 || pH24 >= 420)) ||
       (ageMinutes >= 45 && (pH24 >= 550 || pH6 >= 480)) ||
       pH24 >= 850 ||
@@ -1015,6 +1056,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
       !isMegaHypeConviction &&
       !isSecondWaveGrind &&
       !isDailySleeperWakeup &&
+      !isLowMcRevivalWakeup &&
       ageMinutes >= 360 &&
       (pH6 > 160 || pH24 > 260));
   const lateAthHardVeto = isExtremeParabolicLate || isIntradayLateNonBase;
@@ -1136,6 +1178,7 @@ export function evaluateAntiTopLayer(pair: DexPairLike, cfg: ScanConfig): AntiTo
       isPostDipReclaim,
       isHighVelBase,
       isSecondWaveGrind,
+      isLowMcRevival: isLowMcRevivalWakeup,
       signalTrack,
     },
   };
